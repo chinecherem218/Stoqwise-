@@ -41,7 +41,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:host="ais-pre-rpjpoig4u2vbsyvdgjkvlg-663253096971.europe-west2.run.app"
+                    android:host="stoqwise.ai.studio"
+                    android:scheme="https" />
+                <data
+                    android:host="www.stoqwise.ai.studio"
                     android:scheme="https" />
             </intent-filter>
         </activity>

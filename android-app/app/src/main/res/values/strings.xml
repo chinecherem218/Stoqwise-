@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">STOQWISE</string>
+    <string name="loading_stoqwise">Connecting to STOQWISE…</string>
     <string name="offline_title">No Internet Connection</string>
     <string name="offline_subtitle">STOQWISE requires a network connection to sync parcels, consignments, and company records. Check your mobile data or Wi-Fi and try again.</string>
+    <string name="connection_error_title">Unable to Reach STOQWISE</string>
+    <string name="connection_error_subtitle">We could not connect to the STOQWISE server right now. Check your network connection and tap Retry.</string>
+    <string name="server_error_subtitle">The STOQWISE page could not be loaded right now (HTTP %1$d). Please retry or return to the STOQWISE home page.</string>
     <string name="retry_connection">Retry Connection</string>
+    <string name="open_home_page">Open Home Page</string>
     <string name="open_gateway_hint">Looking for SIM SMS Gateway? Install STOQWISE SMS Gateway separately.</string>
 </resources>

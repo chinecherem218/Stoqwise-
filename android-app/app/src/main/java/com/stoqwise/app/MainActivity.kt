@@ -29,6 +29,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -55,11 +56,8 @@ class MainActivity : AppCompatActivity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraPhotoUri: Uri? = null
     private var hasMainFrameError = false
+    private var isInitialPageLoad = true
     private var lastLoadedUrl: String = BuildConfig.STOQWISE_BASE_URL
-
-    private val allowedHost: String by lazy {
-        Uri.parse(BuildConfig.STOQWISE_BASE_URL).host.orEmpty().lowercase(Locale.US)
-    }
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -128,14 +126,27 @@ class MainActivity : AppCompatActivity() {
             reloadCurrentPage()
         }
 
+        binding.homeButton.setOnClickListener {
+            loadHomePage()
+        }
+
         val initialUrl = resolveLaunchUrl(intent)
         if (savedInstanceState != null) {
+            isInitialPageLoad = false
+            binding.initialLoadingOverlay.visibility = View.GONE
             binding.webView.restoreState(savedInstanceState)
         } else if (isNetworkConnected()) {
+            lastLoadedUrl = initialUrl
+            isInitialPageLoad = true
+            binding.initialLoadingOverlay.visibility = View.VISIBLE
             binding.webView.loadUrl(initialUrl)
         } else {
+            isInitialPageLoad = false
             lastLoadedUrl = initialUrl
-            showOfflineOverlay(getString(R.string.offline_subtitle))
+            showErrorOverlay(
+                title = getString(R.string.offline_title),
+                message = getString(R.string.offline_subtitle)
+            )
         }
     }
 
@@ -145,6 +156,8 @@ class MainActivity : AppCompatActivity() {
         val target = resolveLaunchUrl(intent)
         if (target.isNotBlank()) {
             lastLoadedUrl = target
+            hasMainFrameError = false
+            binding.offlineOverlay.visibility = View.GONE
             binding.webView.loadUrl(target)
         }
     }
@@ -168,10 +181,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun resolveLaunchUrl(launchIntent: Intent?): String {
         val dataUri = launchIntent?.data
-        if (dataUri != null && dataUri.scheme == "https" && isInternalStoqwiseHost(dataUri.host)) {
-            return dataUri.toString()
-        }
-        return BuildConfig.STOQWISE_BASE_URL
+        return StoqwiseUrlHelper.resolveLaunchUrl(
+            intentScheme = dataUri?.scheme,
+            intentHost = dataUri?.host,
+            intentFullUrl = dataUri?.toString(),
+            baseUrl = BuildConfig.STOQWISE_BASE_URL
+        )
     }
 
     private fun configureCookies() {
@@ -212,7 +227,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 if (scheme == "https" && isInternalStoqwiseHost(uri.host)) {
-                    if (uri.path.orEmpty().lowercase(Locale.US).endsWith(".apk")) {
+                    if (StoqwiseUrlHelper.shouldHandleAsDirectApkDownload(uri.path)) {
                         enqueueApkOrFileDownload(uri.toString(), null, "application/vnd.android.package-archive")
                         return true
                     }
@@ -236,8 +251,18 @@ class MainActivity : AppCompatActivity() {
                 binding.offlineOverlay.visibility = View.GONE
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (!hasMainFrameError) {
+                    isInitialPageLoad = false
+                    binding.initialLoadingOverlay.visibility = View.GONE
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                isInitialPageLoad = false
+                binding.initialLoadingOverlay.visibility = View.GONE
                 binding.swipeRefresh.isRefreshing = false
                 binding.progressBar.visibility = View.GONE
                 CookieManager.getInstance().flush()
@@ -249,12 +274,47 @@ class MainActivity : AppCompatActivity() {
                 error: WebResourceError?
             ) {
                 super.onReceivedError(view, request, error)
-                if (request?.isForMainFrame == true) {
-                    hasMainFrameError = true
-                    binding.swipeRefresh.isRefreshing = false
-                    binding.progressBar.visibility = View.GONE
-                    showOfflineOverlay(getString(R.string.offline_subtitle))
+                if (request?.isForMainFrame != true) return
+                val errorDesc = error?.description?.toString().orEmpty()
+                if (error?.errorCode == ERROR_UNKNOWN && errorDesc.contains("ERR_ABORTED", ignoreCase = true)) {
+                    return
                 }
+                hasMainFrameError = true
+                isInitialPageLoad = false
+                binding.initialLoadingOverlay.visibility = View.GONE
+                binding.swipeRefresh.isRefreshing = false
+                binding.progressBar.visibility = View.GONE
+                if (isNetworkConnected()) {
+                    showErrorOverlay(
+                        title = getString(R.string.connection_error_title),
+                        message = getString(R.string.connection_error_subtitle)
+                    )
+                } else {
+                    showErrorOverlay(
+                        title = getString(R.string.offline_title),
+                        message = getString(R.string.offline_subtitle)
+                    )
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                if (request?.isForMainFrame != true || errorResponse == null) return
+                val statusCode = errorResponse.statusCode
+                if (!StoqwiseUrlHelper.isMainFrameHttpFailure(statusCode)) return
+                hasMainFrameError = true
+                isInitialPageLoad = false
+                binding.initialLoadingOverlay.visibility = View.GONE
+                binding.swipeRefresh.isRefreshing = false
+                binding.progressBar.visibility = View.GONE
+                showErrorOverlay(
+                    title = getString(R.string.connection_error_title),
+                    message = getString(R.string.server_error_subtitle, statusCode)
+                )
             }
         }
 
@@ -277,7 +337,7 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 val href = view?.hitTestResult?.extra
                 if (!href.isNullOrBlank()) {
-                    openInCustomTab(Uri.parse(href))
+                    handleTargetBlankUri(Uri.parse(href))
                     return false
                 }
                 val tempWebView = WebView(this@MainActivity).apply {
@@ -287,7 +347,7 @@ class MainActivity : AppCompatActivity() {
                             popupView: WebView?,
                             popupRequest: WebResourceRequest?
                         ): Boolean {
-                            popupRequest?.url?.let { openInCustomTab(it) }
+                            popupRequest?.url?.let { handleTargetBlankUri(it) }
                             destroy()
                             return true
                         }
@@ -408,11 +468,18 @@ class MainActivity : AppCompatActivity() {
     private fun reloadCurrentPage() {
         if (!isNetworkConnected()) {
             binding.swipeRefresh.isRefreshing = false
-            showOfflineOverlay(getString(R.string.offline_subtitle))
+            showErrorOverlay(
+                title = getString(R.string.offline_title),
+                message = getString(R.string.offline_subtitle)
+            )
             return
         }
         hasMainFrameError = false
         binding.offlineOverlay.visibility = View.GONE
+        binding.progressBar.visibility = View.VISIBLE
+        if (isInitialPageLoad) {
+            binding.initialLoadingOverlay.visibility = View.VISIBLE
+        }
         val current = binding.webView.url
         if (current.isNullOrBlank() || current.startsWith("about:")) {
             binding.webView.loadUrl(lastLoadedUrl.ifBlank { BuildConfig.STOQWISE_BASE_URL })
@@ -421,16 +488,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showOfflineOverlay(message: String) {
+    private fun loadHomePage() {
+        if (!isNetworkConnected()) {
+            binding.swipeRefresh.isRefreshing = false
+            showErrorOverlay(
+                title = getString(R.string.offline_title),
+                message = getString(R.string.offline_subtitle)
+            )
+            return
+        }
+        hasMainFrameError = false
+        isInitialPageLoad = true
+        lastLoadedUrl = BuildConfig.STOQWISE_BASE_URL
+        binding.offlineOverlay.visibility = View.GONE
+        binding.initialLoadingOverlay.visibility = View.VISIBLE
+        binding.progressBar.visibility = View.VISIBLE
+        binding.webView.loadUrl(BuildConfig.STOQWISE_BASE_URL)
+    }
+
+    private fun showErrorOverlay(title: String, message: String) {
+        binding.offlineTitle.text = title
         binding.offlineMessage.text = message
         binding.offlineOverlay.visibility = View.VISIBLE
     }
 
     private fun isInternalStoqwiseHost(host: String?): Boolean {
-        if (host.isNullOrBlank()) return false
-        val h = host.lowercase(Locale.US)
-        if (h == allowedHost) return true
-        return h.endsWith(".run.app") && h.contains("rpjpoig4u2vbsyvdgjkvlg")
+        return StoqwiseUrlHelper.isInternalStoqwiseHost(host, BuildConfig.STOQWISE_BASE_URL)
+    }
+
+    private fun handleTargetBlankUri(uri: Uri) {
+        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+        if (scheme == "https" && isInternalStoqwiseHost(uri.host)) {
+            if (StoqwiseUrlHelper.shouldHandleAsDirectApkDownload(uri.path)) {
+                enqueueApkOrFileDownload(uri.toString(), null, "application/vnd.android.package-archive")
+            } else {
+                binding.webView.loadUrl(uri.toString())
+            }
+        } else {
+            openInCustomTab(uri)
+        }
     }
 
     private fun openInCustomTab(uri: Uri) {

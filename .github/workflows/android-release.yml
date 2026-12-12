@@ -248,6 +248,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           MAIN_APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$MAIN_APK" ]; then

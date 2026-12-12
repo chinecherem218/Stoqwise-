@@ -7,15 +7,15 @@ plugins {
 
 val releaseVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull()
     ?: System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()
-    ?: 1
+    ?: 2
 
 val releaseVersionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() }
     ?: System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() }
-    ?: "1.0.0"
+    ?: "1.0.1"
 
 val configuredBaseUrl = (project.findProperty("stoqwiseBaseUrl") as String?)?.takeIf { it.isNotBlank() }
     ?: System.getenv("STOQWISE_BASE_URL")?.takeIf { it.isNotBlank() }
-    ?: "https://ais-pre-rpjpoig4u2vbsyvdgjkvlg-663253096971.europe-west2.run.app/"
+    ?: "https://stoqwise.ai.studio/"
 
 val sanitizedBaseUrl = if (configuredBaseUrl.endsWith("/")) configuredBaseUrl else "$configuredBaseUrl/"
 
@@ -125,4 +125,5 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    testImplementation("junit:junit:4.13.2")
 }
