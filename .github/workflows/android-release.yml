@@ -298,6 +298,7 @@ jobs:
           BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
           AAPT2="$BUILD_TOOLS_DIR/aapt2"
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
           ASSETS_DIR="$RUNNER_TEMP/release-assets"
           RELEASE_DATE_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
@@ -307,6 +308,7 @@ jobs:
             local label="$3"
 
             echo "=== Verifying $label ($apk_path) ==="
+            "$ZIPALIGN" -c -p 4 "$apk_path"
             "$APKSIGNER" verify --verbose "$apk_path"
             local certs_out
             certs_out="$("$APKSIGNER" verify --print-certs "$apk_path")"
@@ -331,6 +333,12 @@ jobs:
             ver_name="$(printf '%s\n' "$pkg_line" | sed -n "s/.*[[:space:]]versionName='\([^']*\)'.*/\1/p")"
             local min_sdk
             min_sdk="$(printf '%s\n' "$badging" | awk -F"'" '/^sdkVersion:/ { print $2; exit }')"
+            local target_sdk
+            target_sdk="$(printf '%s\n' "$badging" | awk -F"'" '/^targetSdkVersion:/ { print $2; exit }')"
+            local launchable_line
+            launchable_line="$(printf '%s\n' "$badging" | awk '/^launchable-activity:/ { print; exit }')"
+            local native_line
+            native_line="$(printf '%s\n' "$badging" | awk '/^native-code:/ { print; exit }')"
 
             if [ "$actual_pkg" != "$expected_pkg" ]; then
               echo "::error::$label package mismatch: expected '$expected_pkg', got '$actual_pkg'"
@@ -344,13 +352,29 @@ jobs:
               echo "::error::$label missing versionName"
               exit 1
             fi
+            if [ -z "$launchable_line" ]; then
+              echo "::error::$label is missing a launchable-activity entry"
+              exit 1
+            fi
+            if [ "$expected_pkg" = "com.stoqwise.smsgateway" ]; then
+              if [[ "$native_line" != *"arm64-v8a"* ]] || [[ "$native_line" != *"armeabi-v7a"* ]]; then
+                echo "::error::$label native ABIs missing ARM support: $native_line"
+                exit 1
+              fi
+              local manifest_tree
+              manifest_tree="$("$AAPT2" dump xmltree "$apk_path" --file AndroidManifest.xml)"
+              if ! printf '%s\n' "$manifest_tree" | grep -qiE "extractNativeLibs.*(=true|\(type 0x12\)0xffffffff)"; then
+                echo "::error::$label AndroidManifest.xml does not have extractNativeLibs=true"
+                exit 1
+              fi
+            fi
 
             local file_size
             file_size="$(stat -c%s "$apk_path")"
             local file_sha256
             file_sha256="$(sha256sum "$apk_path" | awk '{print $1}')"
 
-            echo "Verified $label: pkg=$actual_pkg versionName=$ver_name versionCode=$ver_code minSdk=$min_sdk size=$file_size sha256=$file_sha256 cert=$cert_sha256"
+            echo "Verified $label: pkg=$actual_pkg versionName=$ver_name versionCode=$ver_code minSdk=$min_sdk targetSdk=$target_sdk abis=${native_line:-none} size=$file_size sha256=$file_sha256 cert=$cert_sha256"
 
             if [ "$expected_pkg" = "com.stoqwise.app" ]; then
               MAIN_VER_NAME="$ver_name"
