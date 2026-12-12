@@ -320,12 +320,14 @@ jobs:
             badging="$("$AAPT2" dump badging "$apk_path")"
             local pkg_line
             pkg_line="$(printf '%s\n' "$badging" | awk '/^package:/ { print; exit }')"
+            echo "Badging package line ($label): $pkg_line"
+
             local actual_pkg
-            actual_pkg="$(printf '%s\n' "$pkg_line" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
+            actual_pkg="$(printf '%s\n' "$pkg_line" | sed -n "s/^package:[[:space:]]*name='\([^']*\)'.*/\1/p")"
             local ver_code
-            ver_code="$(printf '%s\n' "$pkg_line" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+            ver_code="$(printf '%s\n' "$pkg_line" | sed -n "s/.*[[:space:]]versionCode='\([^']*\)'.*/\1/p")"
             local ver_name
-            ver_name="$(printf '%s\n' "$pkg_line" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+            ver_name="$(printf '%s\n' "$pkg_line" | sed -n "s/.*[[:space:]]versionName='\([^']*\)'.*/\1/p")"
             local min_sdk
             min_sdk="$(printf '%s\n' "$badging" | awk -F"'" '/^sdkVersion:/ { print $2; exit }')"
 
@@ -333,8 +335,12 @@ jobs:
               echo "::error::$label package mismatch: expected '$expected_pkg', got '$actual_pkg'"
               exit 1
             fi
-            if [ -z "$ver_code" ] || [ -z "$ver_name" ]; then
-              echo "::error::$label missing versionCode or versionName"
+            if ! [[ "$ver_code" =~ ^[0-9]+$ ]]; then
+              echo "::error::$label missing or invalid numeric versionCode: '$ver_code'"
+              exit 1
+            fi
+            if [ -z "$ver_name" ]; then
+              echo "::error::$label missing versionName"
               exit 1
             fi
 
