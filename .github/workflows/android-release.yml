@@ -44,12 +44,115 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK (API 35 & Build-Tools 35.0.0)
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android 35 platform and build-tools
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            SDK_ROOT="$RUNNER_TEMP/android-sdk"
+            mkdir -p "$SDK_ROOT"
+          fi
+
+          find_sdkmanager() {
+            local root="$1"
+            if [ -x "$root/cmdline-tools/latest/bin/sdkmanager" ]; then
+              echo "$root/cmdline-tools/latest/bin/sdkmanager"
+              return 0
+            fi
+            if [ -d "$root/cmdline-tools" ]; then
+              local candidate
+              candidate="$(find "$root/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n1 || true)"
+              if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+                echo "$candidate"
+                return 0
+              fi
+            fi
+            if command -v sdkmanager >/dev/null 2>&1; then
+              command -v sdkmanager
+              return 0
+            fi
+            return 1
+          }
+
+          SDKMANAGER="$(find_sdkmanager "$SDK_ROOT" || true)"
+
+          HAS_PLATFORM=false
+          HAS_BUILD_TOOLS=false
+          HAS_PLATFORM_TOOLS=false
+          [ -f "$SDK_ROOT/platforms/android-35/android.jar" ] && HAS_PLATFORM=true
+          [ -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ] && [ -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ] && HAS_BUILD_TOOLS=true
+          [ -d "$SDK_ROOT/platform-tools" ] && HAS_PLATFORM_TOOLS=true
+
+          echo "Detected Android SDK root: $SDK_ROOT"
+          echo "Pre-installed check -> platforms;android-35: $HAS_PLATFORM | build-tools;35.0.0: $HAS_BUILD_TOOLS | platform-tools: $HAS_PLATFORM_TOOLS"
+
+          if [ "$HAS_PLATFORM" != "true" ] || [ "$HAS_BUILD_TOOLS" != "true" ] || [ "$HAS_PLATFORM_TOOLS" != "true" ]; then
+            if [ ! -w "$SDK_ROOT" ]; then
+              echo "SDK root '$SDK_ROOT' is not writable while packages are missing; using '$RUNNER_TEMP/android-sdk'."
+              SDK_ROOT="$RUNNER_TEMP/android-sdk"
+              mkdir -p "$SDK_ROOT"
+              SDKMANAGER="$(find_sdkmanager "$SDK_ROOT" || true)"
+              HAS_PLATFORM=false
+              HAS_BUILD_TOOLS=false
+              HAS_PLATFORM_TOOLS=false
+            fi
+
+            if [ -z "$SDKMANAGER" ]; then
+              echo "Downloading Android command-line tools..."
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              CMDLINE_ZIP="$RUNNER_TEMP/commandlinetools.zip"
+              curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$CMDLINE_ZIP"
+              rm -rf "$RUNNER_TEMP/cmdline-extract" "$SDK_ROOT/cmdline-tools/latest"
+              mkdir -p "$RUNNER_TEMP/cmdline-extract"
+              unzip -q "$CMDLINE_ZIP" -d "$RUNNER_TEMP/cmdline-extract"
+              mv "$RUNNER_TEMP/cmdline-extract/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+              rm -rf "$RUNNER_TEMP/cmdline-extract" "$CMDLINE_ZIP"
+              SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            fi
+
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
+
+            PACKAGES_TO_INSTALL=()
+            [ "$HAS_PLATFORM_TOOLS" != "true" ] && PACKAGES_TO_INSTALL+=("platform-tools")
+            [ "$HAS_PLATFORM" != "true" ] && PACKAGES_TO_INSTALL+=("platforms;android-35")
+            [ "$HAS_BUILD_TOOLS" != "true" ] && PACKAGES_TO_INSTALL+=("build-tools;35.0.0")
+
+            if [ "${#PACKAGES_TO_INSTALL[@]}" -gt 0 ]; then
+              echo "Installing missing Android SDK packages: ${PACKAGES_TO_INSTALL[*]}"
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES_TO_INSTALL[@]}"
+            fi
+          elif [ ! -f "$SDK_ROOT/licenses/android-sdk-license" ] && [ -n "$SDKMANAGER" ]; then
+            if [ -w "$SDK_ROOT" ]; then
+              set +o pipefail
+              yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+              set -o pipefail
+            elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              set +o pipefail
+              yes | sudo "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+              set -o pipefail
+            fi
+          fi
+
+          if [ ! -f "$SDK_ROOT/platforms/android-35/android.jar" ]; then
+            echo "::error::Android API 35 platform (platforms;android-35) is missing at $SDK_ROOT/platforms/android-35/android.jar"
+            exit 1
+          fi
+          if [ ! -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ]; then
+            echo "::error::Android Build-Tools 35.0.0 (apksigner/aapt2) are missing under $SDK_ROOT/build-tools/35.0.0"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          [ -d "$SDK_ROOT/platform-tools" ] && echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
+          if [ -n "$SDKMANAGER" ]; then
+            dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          fi
+
+          echo "Android SDK verified at $SDK_ROOT (API 35 & Build-Tools 35.0.0 ready)."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -74,18 +177,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/keys"
           chmod 700 "$RUNNER_TEMP/keys"
 
-          echo "$MAIN_KS_B64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/keys/stoqwise-main.jks"
+          printf '%s' "$MAIN_KS_B64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/keys/stoqwise-main.jks"
           chmod 600 "$RUNNER_TEMP/keys/stoqwise-main.jks"
           test -s "$RUNNER_TEMP/keys/stoqwise-main.jks"
+          if ! keytool -list -keystore "$RUNNER_TEMP/keys/stoqwise-main.jks" -storepass:env MAIN_KS_PASS -alias "$MAIN_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::Decoded main keystore failed verification against ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS."
+            exit 1
+          fi
 
           if [ -n "$GW_KS_B64" ]; then
             if [ -z "$GW_KS_PASS" ] || [ -z "$GW_KEY_ALIAS" ] || [ -z "$GW_KEY_PASS" ]; then
               echo "::error::ANDROID_GATEWAY_KEYSTORE_BASE64 was set without ANDROID_GATEWAY_KEYSTORE_PASSWORD, ANDROID_GATEWAY_KEY_ALIAS, or ANDROID_GATEWAY_KEY_PASSWORD."
               exit 1
             fi
-            echo "$GW_KS_B64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
+            printf '%s' "$GW_KS_B64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
             chmod 600 "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
             test -s "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
+            if ! keytool -list -keystore "$RUNNER_TEMP/keys/stoqwise-gateway.jks" -storepass:env GW_KS_PASS -alias "$GW_KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::Decoded gateway keystore failed verification against ANDROID_GATEWAY_KEYSTORE_PASSWORD / ANDROID_GATEWAY_KEY_ALIAS."
+              exit 1
+            fi
             echo "GATEWAY_SEPARATE_KEY=true" >> "$GITHUB_ENV"
           else
             cp "$RUNNER_TEMP/keys/stoqwise-main.jks" "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
@@ -94,21 +205,28 @@ jobs:
           fi
 
       - name: Resolve release tag and version overrides
+        env:
+          INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ github.event.inputs.version_code }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          TAG_INPUT="${{ github.event.inputs.release_tag }}"
-          VER_NAME_INPUT="${{ github.event.inputs.version_name }}"
-          VER_CODE_INPUT="${{ github.event.inputs.version_code }}"
+          TAG_INPUT="${INPUT_RELEASE_TAG:-}"
+          VER_NAME_INPUT="${INPUT_VERSION_NAME:-}"
+          VER_CODE_INPUT="${INPUT_VERSION_CODE:-}"
 
-          if [ "${{ github.event_name }}" = "push" ]; then
-            RESOLVED_TAG="${{ github.ref_name }}"
+          if [ "$EVENT_NAME" = "push" ]; then
+            RESOLVED_TAG="$REF_NAME"
           elif [ -n "$TAG_INPUT" ]; then
             RESOLVED_TAG="$TAG_INPUT"
           else
-            RESOLVED_TAG="android-v1.0.0-b${{ github.run_number }}"
+            RESOLVED_TAG="android-v1.0.0-b${RUN_NUMBER}"
           fi
 
-          if [ -z "$VER_NAME_INPUT" ] && [[ "${{ github.ref_name }}" =~ ^(android-)?v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
+          if [ -z "$VER_NAME_INPUT" ] && [[ "$REF_NAME" =~ ^(android-)?v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
             VER_NAME_INPUT="${BASH_REMATCH[2]}"
           fi
 
@@ -192,7 +310,7 @@ jobs:
             local certs_out
             certs_out="$("$APKSIGNER" verify --print-certs "$apk_path")"
             local cert_sha256
-            cert_sha256="$(echo "$certs_out" | grep -i 'Signer #1 certificate SHA-256 digest:' | head -n1 | awk -F': ' '{print $2}' | tr -d '[:space:]')"
+            cert_sha256="$(printf '%s\n' "$certs_out" | awk -F': ' 'tolower($0) ~ /signer #1 certificate sha-256 digest:/ { gsub(/[[:space:]]/, "", $2); print $2; exit }')"
             if [ -z "$cert_sha256" ]; then
               echo "::error::Failed to extract SHA-256 certificate digest for $label"
               exit 1
@@ -201,15 +319,15 @@ jobs:
             local badging
             badging="$("$AAPT2" dump badging "$apk_path")"
             local pkg_line
-            pkg_line="$(echo "$badging" | grep '^package:')"
+            pkg_line="$(printf '%s\n' "$badging" | awk '/^package:/ { print; exit }')"
             local actual_pkg
-            actual_pkg="$(echo "$pkg_line" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
+            actual_pkg="$(printf '%s\n' "$pkg_line" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
             local ver_code
-            ver_code="$(echo "$pkg_line" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+            ver_code="$(printf '%s\n' "$pkg_line" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
             local ver_name
-            ver_name="$(echo "$pkg_line" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+            ver_name="$(printf '%s\n' "$pkg_line" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
             local min_sdk
-            min_sdk="$(echo "$badging" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p" | head -n1)"
+            min_sdk="$(printf '%s\n' "$badging" | awk -F"'" '/^sdkVersion:/ { print $2; exit }')"
 
             if [ "$actual_pkg" != "$expected_pkg" ]; then
               echo "::error::$label package mismatch: expected '$expected_pkg', got '$actual_pkg'"
