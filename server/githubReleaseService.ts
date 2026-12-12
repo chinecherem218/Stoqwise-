@@ -56,7 +56,11 @@ interface GithubReleaseCache {
 let releaseCache: GithubReleaseCache | null = null;
 
 function getConfiguredGithubRepo(): string | null {
-  const raw = (process.env.GITHUB_REPO || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+  const raw = (process.env.GITHUB_REPO || 'chinecherem218/Stoqwise-')
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
   if (!raw || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(raw)) {
     return null;
   }

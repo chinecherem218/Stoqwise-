@@ -142,12 +142,25 @@ jobs:
       - name: Test, build & sign STOQWISE SMS Gateway (com.stoqwise.smsgateway)
         working-directory: android-gateway
         env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/keys/stoqwise-gateway.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ env.GATEWAY_SEPARATE_KEY == 'true' && secrets.ANDROID_GATEWAY_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ env.GATEWAY_SEPARATE_KEY == 'true' && secrets.ANDROID_GATEWAY_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ env.GATEWAY_SEPARATE_KEY == 'true' && secrets.ANDROID_GATEWAY_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_PATH_FILE: ${{ runner.temp }}/keys/stoqwise-gateway.jks
+          MAIN_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MAIN_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MAIN_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GW_KS_PASS: ${{ secrets.ANDROID_GATEWAY_KEYSTORE_PASSWORD }}
+          GW_KEY_ALIAS: ${{ secrets.ANDROID_GATEWAY_KEY_ALIAS }}
+          GW_KEY_PASS: ${{ secrets.ANDROID_GATEWAY_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          export ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH_FILE"
+          if [ "${GATEWAY_SEPARATE_KEY:-false}" = "true" ]; then
+            export ANDROID_KEYSTORE_PASSWORD="$GW_KS_PASS"
+            export ANDROID_KEY_ALIAS="$GW_KEY_ALIAS"
+            export ANDROID_KEY_PASSWORD="$GW_KEY_PASS"
+          else
+            export ANDROID_KEYSTORE_PASSWORD="$MAIN_KS_PASS"
+            export ANDROID_KEY_ALIAS="$MAIN_KEY_ALIAS"
+            export ANDROID_KEY_PASSWORD="$MAIN_KEY_PASS"
+          fi
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
@@ -314,13 +327,16 @@ jobs:
             ${{ runner.temp }}/release-assets/verification-report.txt
 
       - name: Sync verified releases to STOQWISE server (if configured)
-        if: ${{ secrets.STOQWISE_RELEASE_PUBLISH_SECRET != '' && vars.STOQWISE_SERVER_URL != '' }}
         env:
           PUBLISH_SECRET: ${{ secrets.STOQWISE_RELEASE_PUBLISH_SECRET }}
           SERVER_URL: ${{ vars.STOQWISE_SERVER_URL }}
           ASSETS_DIR: ${{ runner.temp }}/release-assets
         run: |
           set -euo pipefail
+          if [ -z "${PUBLISH_SECRET:-}" ] || [ -z "${SERVER_URL:-}" ]; then
+            echo "Optional STOQWISE server sync skipped (STOQWISE_RELEASE_PUBLISH_SECRET or STOQWISE_SERVER_URL not configured)."
+            exit 0
+          fi
           BASE="${SERVER_URL%/}"
           curl -fsS -X POST "$BASE/api/gateway/releases/publish" \
             -H "Authorization: Bearer $PUBLISH_SECRET" \
