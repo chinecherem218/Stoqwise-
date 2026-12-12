@@ -74,17 +74,52 @@ jobs:
             return 1
           }
 
+          find_apkanalyzer() {
+            local root="$1"
+            if [ -x "$root/cmdline-tools/latest/bin/apkanalyzer" ]; then
+              echo "$root/cmdline-tools/latest/bin/apkanalyzer"
+              return 0
+            fi
+            if [ -d "$root/cmdline-tools" ]; then
+              local candidate
+              candidate="$(find "$root/cmdline-tools" -maxdepth 3 -type f -name apkanalyzer 2>/dev/null | sort -V | tail -n1 || true)"
+              if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+                echo "$candidate"
+                return 0
+              fi
+            fi
+            if command -v apkanalyzer >/dev/null 2>&1; then
+              command -v apkanalyzer
+              return 0
+            fi
+            return 1
+          }
+
           SDKMANAGER="$(find_sdkmanager "$SDK_ROOT" || true)"
+          APKANALYZER_BIN="$(find_apkanalyzer "$SDK_ROOT" || true)"
 
           HAS_PLATFORM=false
           HAS_BUILD_TOOLS=false
           HAS_PLATFORM_TOOLS=false
           [ -f "$SDK_ROOT/platforms/android-35/android.jar" ] && HAS_PLATFORM=true
-          [ -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ] && [ -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ] && HAS_BUILD_TOOLS=true
+          [ -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ] && [ -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ] && [ -x "$SDK_ROOT/build-tools/35.0.0/zipalign" ] && HAS_BUILD_TOOLS=true
           [ -d "$SDK_ROOT/platform-tools" ] && HAS_PLATFORM_TOOLS=true
 
           echo "Detected Android SDK root: $SDK_ROOT"
-          echo "Pre-installed check -> platforms;android-35: $HAS_PLATFORM | build-tools;35.0.0: $HAS_BUILD_TOOLS | platform-tools: $HAS_PLATFORM_TOOLS"
+          echo "Pre-installed check -> platforms;android-35: $HAS_PLATFORM | build-tools;35.0.0: $HAS_BUILD_TOOLS | platform-tools: $HAS_PLATFORM_TOOLS | apkanalyzer: ${APKANALYZER_BIN:-missing}"
+
+          install_cmdline_tools() {
+            local target_dir="$1"
+            echo "Downloading Android command-line tools into $target_dir..."
+            mkdir -p "$target_dir/cmdline-tools"
+            local cmdline_zip="$RUNNER_TEMP/commandlinetools.zip"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$cmdline_zip"
+            rm -rf "$RUNNER_TEMP/cmdline-extract" "$target_dir/cmdline-tools/latest"
+            mkdir -p "$RUNNER_TEMP/cmdline-extract"
+            unzip -q "$cmdline_zip" -d "$RUNNER_TEMP/cmdline-extract"
+            mv "$RUNNER_TEMP/cmdline-extract/cmdline-tools" "$target_dir/cmdline-tools/latest"
+            rm -rf "$RUNNER_TEMP/cmdline-extract" "$cmdline_zip"
+          }
 
           if [ "$HAS_PLATFORM" != "true" ] || [ "$HAS_BUILD_TOOLS" != "true" ] || [ "$HAS_PLATFORM_TOOLS" != "true" ]; then
             if [ ! -w "$SDK_ROOT" ]; then
@@ -92,22 +127,16 @@ jobs:
               SDK_ROOT="$RUNNER_TEMP/android-sdk"
               mkdir -p "$SDK_ROOT"
               SDKMANAGER="$(find_sdkmanager "$SDK_ROOT" || true)"
+              APKANALYZER_BIN="$(find_apkanalyzer "$SDK_ROOT" || true)"
               HAS_PLATFORM=false
               HAS_BUILD_TOOLS=false
               HAS_PLATFORM_TOOLS=false
             fi
 
-            if [ -z "$SDKMANAGER" ]; then
-              echo "Downloading Android command-line tools..."
-              mkdir -p "$SDK_ROOT/cmdline-tools"
-              CMDLINE_ZIP="$RUNNER_TEMP/commandlinetools.zip"
-              curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$CMDLINE_ZIP"
-              rm -rf "$RUNNER_TEMP/cmdline-extract" "$SDK_ROOT/cmdline-tools/latest"
-              mkdir -p "$RUNNER_TEMP/cmdline-extract"
-              unzip -q "$CMDLINE_ZIP" -d "$RUNNER_TEMP/cmdline-extract"
-              mv "$RUNNER_TEMP/cmdline-extract/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
-              rm -rf "$RUNNER_TEMP/cmdline-extract" "$CMDLINE_ZIP"
+            if [ -z "$SDKMANAGER" ] || [ -z "$APKANALYZER_BIN" ]; then
+              install_cmdline_tools "$SDK_ROOT"
               SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+              APKANALYZER_BIN="$SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
             fi
 
             set +o pipefail
@@ -135,23 +164,43 @@ jobs:
             fi
           fi
 
+          if [ -z "$APKANALYZER_BIN" ] || [ ! -x "$APKANALYZER_BIN" ]; then
+            CMDLINE_BASE="$SDK_ROOT"
+            if [ ! -w "$CMDLINE_BASE" ]; then
+              CMDLINE_BASE="$RUNNER_TEMP/android-cmdline"
+              mkdir -p "$CMDLINE_BASE"
+            fi
+            install_cmdline_tools "$CMDLINE_BASE"
+            APKANALYZER_BIN="$CMDLINE_BASE/cmdline-tools/latest/bin/apkanalyzer"
+            SDKMANAGER="${SDKMANAGER:-$CMDLINE_BASE/cmdline-tools/latest/bin/sdkmanager}"
+          fi
+
           if [ ! -f "$SDK_ROOT/platforms/android-35/android.jar" ]; then
             echo "::error::Android API 35 platform (platforms;android-35) is missing at $SDK_ROOT/platforms/android-35/android.jar"
             exit 1
           fi
-          if [ ! -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ]; then
-            echo "::error::Android Build-Tools 35.0.0 (apksigner/aapt2) are missing under $SDK_ROOT/build-tools/35.0.0"
+          for tool in apksigner aapt2 zipalign; do
+            if [ ! -x "$SDK_ROOT/build-tools/35.0.0/$tool" ]; then
+              echo "::error::Required Android Build-Tools 35.0.0 executable '$tool' is missing under $SDK_ROOT/build-tools/35.0.0"
+              exit 1
+            fi
+          done
+          if [ ! -x "$APKANALYZER_BIN" ]; then
+            echo "::error::apkanalyzer executable could not be located or installed."
             exit 1
           fi
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "APKANALYZER_BIN=$APKANALYZER_BIN" >> "$GITHUB_ENV"
           [ -d "$SDK_ROOT/platform-tools" ] && echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
-          if [ -n "$SDKMANAGER" ]; then
-            dirname "$SDKMANAGER" >> "$GITHUB_PATH"
-          fi
+          dirname "$APKANALYZER_BIN" >> "$GITHUB_PATH"
 
+          echo "Tool versions:"
+          "$SDK_ROOT/build-tools/35.0.0/apksigner" version
+          "$SDK_ROOT/build-tools/35.0.0/aapt2" version
+          echo "apkanalyzer ready at: $APKANALYZER_BIN"
           echo "Android SDK verified at $SDK_ROOT (API 35 & Build-Tools 35.0.0 ready)."
 
       - name: Set up Gradle
@@ -248,15 +297,16 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          rm -rf app/build/outputs/apk/release
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
           MAIN_APK="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$MAIN_APK" ]; then
-            echo "::error::Expected signed Main App APK not found at $MAIN_APK"
+          if [ ! -s "$MAIN_APK" ]; then
+            echo "::error::Expected signed Main App APK not found or empty at android-app/$MAIN_APK"
+            ls -la app/build/outputs/apk/release 2>/dev/null || true
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/release-assets"
-          cp "$MAIN_APK" "$RUNNER_TEMP/release-assets/STOQWISE-main-release.apk"
+          cp -f "$MAIN_APK" "$RUNNER_TEMP/release-assets/STOQWISE-main-release.apk"
 
       - name: Test, build & sign STOQWISE SMS Gateway (com.stoqwise.smsgateway)
         working-directory: android-gateway
@@ -281,15 +331,16 @@ jobs:
             export ANDROID_KEY_PASSWORD="$MAIN_KEY_PASS"
           fi
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          rm -rf app/build/outputs/apk/release
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
           GW_APK="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$GW_APK" ]; then
-            echo "::error::Expected signed SMS Gateway APK not found at $GW_APK"
+          if [ ! -s "$GW_APK" ]; then
+            echo "::error::Expected signed SMS Gateway APK not found or empty at android-gateway/$GW_APK"
+            ls -la app/build/outputs/apk/release 2>/dev/null || true
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/release-assets"
-          cp "$GW_APK" "$RUNNER_TEMP/release-assets/STOQWISE-sms-gateway-release.apk"
+          cp -f "$GW_APK" "$RUNNER_TEMP/release-assets/STOQWISE-sms-gateway-release.apk"
 
       - name: Verify APK signatures, package IDs, versions & SHA-256 checksums
         id: verify
@@ -299,118 +350,362 @@ jobs:
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
           AAPT2="$BUILD_TOOLS_DIR/aapt2"
           ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+          APKANALYZER="${APKANALYZER_BIN:-$(command -v apkanalyzer || true)}"
           ASSETS_DIR="$RUNNER_TEMP/release-assets"
           RELEASE_DATE_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          for bin in "$APKSIGNER" "$AAPT2" "$ZIPALIGN"; do
+            if [ ! -x "$bin" ]; then
+              echo "::error::Required SDK verification binary missing or not executable: $bin"
+              exit 1
+            fi
+          done
+          if [ -z "$APKANALYZER" ] || [ ! -x "$APKANALYZER" ]; then
+            echo "::error::Required apkanalyzer executable missing (APKANALYZER_BIN='${APKANALYZER_BIN:-}')"
+            exit 1
+          fi
+
+          parse_xmltree_sdk_int() {
+            local tree_text="$1"
+            local attr_name="$2"
+            local raw_val
+            raw_val="$(printf '%s\n' "$tree_text" | awk -v attr="$attr_name" '
+              $0 ~ attr {
+                if (match($0, /\(type 0x10\)0x[0-9a-fA-F]+/)) {
+                  s = substr($0, RSTART, RLENGTH)
+                  sub(/\(type 0x10\)/, "", s)
+                  print s
+                  exit
+                }
+                if (match($0, /\(type 0x10\)[0-9]+/)) {
+                  s = substr($0, RSTART, RLENGTH)
+                  sub(/\(type 0x10\)/, "", s)
+                  print s
+                  exit
+                }
+                if (match($0, /=0[xX][0-9a-fA-F]+/)) {
+                  s = substr($0, RSTART + 1, RLENGTH - 1)
+                  print s
+                  exit
+                }
+                if (match($0, /=[0-9]+/)) {
+                  s = substr($0, RSTART + 1, RLENGTH - 1)
+                  print s
+                  exit
+                }
+              }
+            ')"
+            if [[ "$raw_val" =~ ^0[xX][0-9a-fA-F]+$ ]]; then
+              echo $((raw_val))
+            elif [[ "$raw_val" =~ ^[0-9]+$ ]]; then
+              echo "$raw_val"
+            fi
+          }
 
           verify_apk() {
             local apk_path="$1"
             local expected_pkg="$2"
-            local label="$3"
+            local expected_activity="$3"
+            local label="$4"
 
             echo "=== Verifying $label ($apk_path) ==="
-            "$ZIPALIGN" -c -p 4 "$apk_path"
-            local verify_verbose
-            verify_verbose="$("$APKSIGNER" verify --verbose "$apk_path")"
+
+            # A. Existence, readability, size & valid ZIP/APK structure
+            if [ ! -f "$apk_path" ] || [ ! -r "$apk_path" ]; then
+              echo "::error::$label verification failed: APK file does not exist or is unreadable at '$apk_path'"
+              exit 1
+            fi
+            local file_size
+            file_size="$(stat -c%s "$apk_path")"
+            if [ "$file_size" -lt 100000 ]; then
+              echo "::error::$label verification failed: APK size ($file_size bytes) is unexpectedly small at '$apk_path'"
+              exit 1
+            fi
+            if ! unzip -tqq "$apk_path"; then
+              echo "::error::$label verification failed: '$apk_path' is not a valid ZIP/APK archive (unzip -tqq failed)"
+              exit 1
+            fi
+
+            # G. 4-byte / page alignment verification
+            local align_rc=0
+            local align_out=""
+            set +e
+            align_out="$("$ZIPALIGN" -c -p 4 "$apk_path" 2>&1)"
+            align_rc=$?
+            set -e
+            if [ "$align_rc" -ne 0 ]; then
+              echo "::error::$label zipalign verification failed (exit $align_rc) for '$apk_path': $align_out"
+              exit 1
+            fi
+
+            # F. Signature verification (capture stdout+stderr + exit status explicitly)
+            local sig_rc=0
+            local verify_verbose=""
+            set +e
+            verify_verbose="$("$APKSIGNER" verify --verbose --print-certs "$apk_path" 2>&1)"
+            sig_rc=$?
+            set -e
+            verify_verbose="$(printf '%s' "$verify_verbose" | tr -d '\r')"
             printf '%s\n' "$verify_verbose"
+            if [ "$sig_rc" -ne 0 ]; then
+              echo "::error::$label apksigner verify failed (exit $sig_rc) for '$apk_path'"
+              exit 1
+            fi
+            if ! printf '%s\n' "$verify_verbose" | grep -Eq '^[[:space:]]*Verifies[[:space:]]*$' || printf '%s\n' "$verify_verbose" | grep -qi "DOES NOT VERIFY"; then
+              echo "::error::$label apksigner output did not report valid verification ('Verifies')"
+              exit 1
+            fi
 
-            local v2_verified
+            local v1_verified v2_verified v3_verified signer_count cert_sha256
+            v1_verified="$(printf '%s\n' "$verify_verbose" | awk -F': ' 'tolower($0) ~ /^verified using v1 scheme \(jar signing\):/ { gsub(/[[:space:]]/, "", $2); print tolower($2); exit }')"
             v2_verified="$(printf '%s\n' "$verify_verbose" | awk -F': ' 'tolower($0) ~ /^verified using v2 scheme \(apk signature scheme v2\):/ { gsub(/[[:space:]]/, "", $2); print tolower($2); exit }')"
-            if [ "$v2_verified" != "true" ]; then
-              echo "::error::$label is missing APK Signature Scheme v2 (required for Android 11+; reported v2='$v2_verified')"
-              exit 1
-            fi
-
-            local signer_count
+            v3_verified="$(printf '%s\n' "$verify_verbose" | awk -F': ' 'tolower($0) ~ /^verified using v3 scheme \(apk signature scheme v3\):/ { gsub(/[[:space:]]/, "", $2); print tolower($2); exit }')"
             signer_count="$(printf '%s\n' "$verify_verbose" | awk -F': ' 'tolower($0) ~ /^number of signers:/ { gsub(/[[:space:]]/, "", $2); print $2; exit }')"
+            cert_sha256="$(printf '%s\n' "$verify_verbose" | awk -F': ' 'tolower($0) ~ /signer #1 certificate sha-256 digest:/ { gsub(/[[:space:]]/, "", $2); print tolower($2); exit }')"
+
+            echo "Parsed signature flags ($label) -> v1=${v1_verified:-unknown} v2=${v2_verified:-unknown} v3=${v3_verified:-unknown} signers=${signer_count:-unknown}"
+            if [ "$v2_verified" != "true" ]; then
+              echo "::error::$label is missing APK Signature Scheme v2 (required for Android 11+; extracted v2='${v2_verified:-empty}')"
+              exit 1
+            fi
+            if [ "$v3_verified" != "true" ]; then
+              echo "::error::$label is missing APK Signature Scheme v3 (expected true by release signing config; extracted v3='${v3_verified:-empty}')"
+              exit 1
+            fi
             if ! [[ "$signer_count" =~ ^[1-9][0-9]*$ ]]; then
-              echo "::error::$label has invalid signer count: '${signer_count:-none}'"
+              echo "::error::$label has invalid signer count: '${signer_count:-empty}'"
+              exit 1
+            fi
+            if ! [[ "$cert_sha256" =~ ^[a-f0-9]{64}$ ]]; then
+              echo "::error::$label failed to extract valid 64-hex Signer #1 SHA-256 certificate digest (got '${cert_sha256:-empty}')"
               exit 1
             fi
 
-            local arsc_method
-            arsc_method="$(unzip -lv "$apk_path" resources.arsc | awk '$NF == "resources.arsc" { print $2; exit }')"
-            echo "resources.arsc zip compression method ($label): ${arsc_method:-missing}"
+            # H1. Core archive contents & Android 11 uncompressed resources.arsc check
+            local zip_listing arsc_method
+            zip_listing="$(unzip -lv "$apk_path")"
+            if ! printf '%s\n' "$zip_listing" | awk '{print $NF}' | grep -qx "AndroidManifest.xml"; then
+              echo "::error::$label is missing AndroidManifest.xml inside '$apk_path'"
+              exit 1
+            fi
+            if ! printf '%s\n' "$zip_listing" | awk '{print $NF}' | grep -Eq '^classes[0-9]*\.dex$'; then
+              echo "::error::$label is missing compiled DEX bytecode (classes*.dex) inside '$apk_path'"
+              exit 1
+            fi
+            arsc_method="$(printf '%s\n' "$zip_listing" | awk '$NF == "resources.arsc" { print $2; exit }')"
+            echo "resources.arsc compression method ($label): ${arsc_method:-missing}"
             if [ "$arsc_method" != "Stored" ]; then
               echo "::error::$label resources.arsc must be Stored (uncompressed) for Android 11+ compatibility (got '${arsc_method:-missing}')"
               exit 1
             fi
-            local certs_out
-            certs_out="$("$APKSIGNER" verify --print-certs "$apk_path")"
-            local cert_sha256
-            cert_sha256="$(printf '%s\n' "$certs_out" | awk -F': ' 'tolower($0) ~ /signer #1 certificate sha-256 digest:/ { gsub(/[[:space:]]/, "", $2); print $2; exit }')"
-            if [ -z "$cert_sha256" ]; then
-              echo "::error::Failed to extract SHA-256 certificate digest for $label"
+
+            # B, C, D, E. Inspect manifest metadata independently via apkanalyzer AND aapt2
+            local badging="" badging_rc=0 manifest_tree="" xml_rc=0
+            set +e
+            badging="$("$AAPT2" dump badging "$apk_path" 2>&1)"
+            badging_rc=$?
+            manifest_tree="$("$AAPT2" dump xmltree "$apk_path" --file AndroidManifest.xml 2>&1)"
+            xml_rc=$?
+            set -e
+            badging="$(printf '%s' "$badging" | tr -d '\r')"
+            manifest_tree="$(printf '%s' "$manifest_tree" | tr -d '\r')"
+
+            if [ "$badging_rc" -ne 0 ] || [ -z "$badging" ]; then
+              echo "::error::$label aapt2 dump badging failed (exit $badging_rc) on '$apk_path': $badging"
+              exit 1
+            fi
+            if [ "$xml_rc" -ne 0 ] || [ -z "$manifest_tree" ]; then
+              echo "::error::$label aapt2 dump xmltree failed (exit $xml_rc) on '$apk_path': $manifest_tree"
               exit 1
             fi
 
-            local badging
-            badging="$("$AAPT2" dump badging "$apk_path")"
-            local pkg_line
+            local an_pkg="" an_ver_code="" an_ver_name="" an_min_sdk="" an_target_sdk=""
+            local an_pkg_rc=0 an_vc_rc=0 an_vn_rc=0 an_min_rc=0 an_tgt_rc=0
+            set +e
+            an_pkg="$("$APKANALYZER" manifest application-id "$apk_path" 2>&1)"; an_pkg_rc=$?
+            an_ver_code="$("$APKANALYZER" manifest version-code "$apk_path" 2>&1)"; an_vc_rc=$?
+            an_ver_name="$("$APKANALYZER" manifest version-name "$apk_path" 2>&1)"; an_vn_rc=$?
+            an_min_sdk="$("$APKANALYZER" manifest min-sdk "$apk_path" 2>&1)"; an_min_rc=$?
+            an_target_sdk="$("$APKANALYZER" manifest target-sdk "$apk_path" 2>&1)"; an_tgt_rc=$?
+            set -e
+            an_pkg="$(printf '%s' "$an_pkg" | tr -d '\r\n' | xargs)"
+            an_ver_code="$(printf '%s' "$an_ver_code" | tr -d '\r\n' | xargs)"
+            an_ver_name="$(printf '%s' "$an_ver_name" | tr -d '\r\n' | xargs)"
+            an_min_sdk="$(printf '%s' "$an_min_sdk" | tr -d '\r\n' | xargs)"
+            an_target_sdk="$(printf '%s' "$an_target_sdk" | tr -d '\r\n' | xargs)"
+
+            local pkg_line actual_pkg ver_code ver_name app_label launchable_line native_line
             pkg_line="$(printf '%s\n' "$badging" | awk '/^package:/ { print; exit }')"
             echo "Badging package line ($label): $pkg_line"
 
-            local actual_pkg
             actual_pkg="$(printf '%s\n' "$pkg_line" | sed -n "s/^package:[[:space:]]*name='\([^']*\)'.*/\1/p")"
-            local ver_code
             ver_code="$(printf '%s\n' "$pkg_line" | sed -n "s/.*[[:space:]]versionCode='\([^']*\)'.*/\1/p")"
-            local ver_name
             ver_name="$(printf '%s\n' "$pkg_line" | sed -n "s/.*[[:space:]]versionName='\([^']*\)'.*/\1/p")"
-            local min_sdk
-            min_sdk="$(printf '%s\n' "$badging" | awk -F"'" '/^sdkVersion:/ { print $2; exit }')"
-            local target_sdk
-            target_sdk="$(printf '%s\n' "$badging" | awk -F"'" '/^targetSdkVersion:/ { print $2; exit }')"
-            local launchable_line
+            app_label="$(printf '%s\n' "$badging" | sed -n "s/^application-label:'\([^']*\)'.*/\1/p" | head -n1)"
+            if [ -z "$app_label" ]; then
+              app_label="$(printf '%s\n' "$badging" | sed -n "s/^application:.*label='\([^']*\)'.*/\1/p" | head -n1)"
+            fi
             launchable_line="$(printf '%s\n' "$badging" | awk '/^launchable-activity:/ { print; exit }')"
-            local native_line
             native_line="$(printf '%s\n' "$badging" | awk '/^native-code:/ { print; exit }')"
 
-            if [ "$actual_pkg" != "$expected_pkg" ]; then
-              echo "::error::$label package mismatch: expected '$expected_pkg', got '$actual_pkg'"
+            if [ "$an_pkg_rc" -eq 0 ] && [ -n "$an_pkg" ] && [ -n "$actual_pkg" ] && [ "$an_pkg" != "$actual_pkg" ]; then
+              echo "::error::$label package ID conflict between apkanalyzer ('$an_pkg') and aapt2 ('$actual_pkg')"
               exit 1
             fi
-            if ! [[ "$ver_code" =~ ^[0-9]+$ ]]; then
-              echo "::error::$label missing or invalid numeric versionCode: '$ver_code'"
+            actual_pkg="${actual_pkg:-$an_pkg}"
+            if [ "$actual_pkg" != "$expected_pkg" ]; then
+              echo "::error::$label package mismatch: expected '$expected_pkg', got '${actual_pkg:-empty}' (apkanalyzer rc=$an_pkg_rc val='$an_pkg')"
+              exit 1
+            fi
+
+            ver_code="${ver_code:-$an_ver_code}"
+            ver_name="${ver_name:-$an_ver_name}"
+            if ! [[ "$ver_code" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::$label missing or invalid numeric versionCode: '${ver_code:-empty}' (apkanalyzer rc=$an_vc_rc val='$an_ver_code')"
               exit 1
             fi
             if [ -z "$ver_name" ]; then
-              echo "::error::$label missing versionName"
+              echo "::error::$label missing versionName (apkanalyzer rc=$an_vn_rc val='$an_ver_name')"
               exit 1
             fi
-            if [ -z "$launchable_line" ]; then
-              echo "::error::$label is missing a launchable-activity entry"
+            if [ -z "$launchable_line" ] || [[ "$launchable_line" != *"$expected_activity"* ]]; then
+              echo "::error::$label missing expected launchable-activity '$expected_activity' (got '${launchable_line:-empty}')"
               exit 1
             fi
-            if ! [[ "$min_sdk" =~ ^[0-9]+$ ]] || [ "$min_sdk" -gt 30 ]; then
-              echo "::error::$label minSdkVersion ($min_sdk) is incompatible with Android 11 (API 30)"
+
+            # D. Minimum SDK extraction from apkanalyzer + aapt2 badging + aapt2 xmltree
+            local badging_min_sdk xml_min_sdk
+            badging_min_sdk="$(printf '%s\n' "$badging" | awk '
+              /^(sdkVersion|minSdkVersion)[[:space:]]*:/ {
+                if (match($0, /[0-9]+/)) { print substr($0, RSTART, RLENGTH); exit }
+              }
+              /^uses-sdk:.*minSdk(Version)?=/ {
+                if (match($0, /minSdk(Version)?=['"'"'"]?[0-9]+/)) {
+                  s = substr($0, RSTART, RLENGTH)
+                  gsub(/[^0-9]/, "", s)
+                  print s
+                  exit
+                }
+              }
+            ')"
+            xml_min_sdk="$(parse_xmltree_sdk_int "$manifest_tree" "android:minSdkVersion|minSdkVersion")"
+
+            echo "minSdk inspection ($label) -> apkanalyzer(rc=$an_min_rc): '${an_min_sdk:-empty}' | aapt2_badging: '${badging_min_sdk:-empty}' | aapt2_xmltree: '${xml_min_sdk:-empty}'"
+
+            local min_sdk=""
+            if [ "$an_min_rc" -eq 0 ] && [[ "$an_min_sdk" =~ ^[0-9]+$ ]]; then
+              min_sdk="$an_min_sdk"
+            elif [[ "$badging_min_sdk" =~ ^[0-9]+$ ]]; then
+              min_sdk="$badging_min_sdk"
+            elif [[ "$xml_min_sdk" =~ ^[0-9]+$ ]]; then
+              min_sdk="$xml_min_sdk"
+            fi
+
+            if ! [[ "$min_sdk" =~ ^[0-9]+$ ]] || [ "$min_sdk" -lt 1 ]; then
+              echo "::error::$label failed to extract a valid numeric minSdkVersion from '$apk_path'. Diagnostics: apkanalyzer(rc=$an_min_rc)='$an_min_sdk'; badging_sdk_lines='$(printf '%s\n' "$badging" | grep -iE 'sdk|uses-sdk' | tr '\n' ';')'; xmltree_uses_sdk='$(printf '%s\n' "$manifest_tree" | grep -i -A2 'uses-sdk' | tr '\n' ';')'"
               exit 1
             fi
+            if [[ "$badging_min_sdk" =~ ^[0-9]+$ ]] && [ "$badging_min_sdk" != "$min_sdk" ]; then
+              echo "::error::$label conflicting minSdkVersion between apkanalyzer/xmltree ($min_sdk) and aapt2 badging ($badging_min_sdk)"
+              exit 1
+            fi
+            if [[ "$xml_min_sdk" =~ ^[0-9]+$ ]] && [ "$xml_min_sdk" != "$min_sdk" ]; then
+              echo "::error::$label conflicting minSdkVersion ($min_sdk) vs binary AndroidManifest xmltree ($xml_min_sdk)"
+              exit 1
+            fi
+            if [ "$min_sdk" -gt 30 ]; then
+              echo "::error::$label minSdkVersion ($min_sdk) is incompatible with Android 11 (API 30; expected <= 30)"
+              exit 1
+            fi
+
+            # E. Target SDK extraction from apkanalyzer + aapt2 badging + aapt2 xmltree
+            local badging_target_sdk xml_target_sdk target_sdk=""
+            badging_target_sdk="$(printf '%s\n' "$badging" | awk '
+              /^targetSdkVersion[[:space:]]*:/ {
+                if (match($0, /[0-9]+/)) { print substr($0, RSTART, RLENGTH); exit }
+              }
+              /^uses-sdk:.*targetSdk(Version)?=/ {
+                if (match($0, /targetSdk(Version)?=['"'"'"]?[0-9]+/)) {
+                  s = substr($0, RSTART, RLENGTH)
+                  gsub(/[^0-9]/, "", s)
+                  print s
+                  exit
+                }
+              }
+            ')"
+            xml_target_sdk="$(parse_xmltree_sdk_int "$manifest_tree" "android:targetSdkVersion|targetSdkVersion")"
+
+            echo "targetSdk inspection ($label) -> apkanalyzer(rc=$an_tgt_rc): '${an_target_sdk:-empty}' | aapt2_badging: '${badging_target_sdk:-empty}' | aapt2_xmltree: '${xml_target_sdk:-empty}'"
+
+            if [ "$an_tgt_rc" -eq 0 ] && [[ "$an_target_sdk" =~ ^[0-9]+$ ]]; then
+              target_sdk="$an_target_sdk"
+            elif [[ "$badging_target_sdk" =~ ^[0-9]+$ ]]; then
+              target_sdk="$badging_target_sdk"
+            elif [[ "$xml_target_sdk" =~ ^[0-9]+$ ]]; then
+              target_sdk="$xml_target_sdk"
+            fi
+
+            if ! [[ "$target_sdk" =~ ^[0-9]+$ ]] || [ "$target_sdk" -ne 35 ]; then
+              echo "::error::$label targetSdkVersion check failed: expected 35, got '${target_sdk:-empty}' (apkanalyzer='$an_target_sdk', badging='$badging_target_sdk', xmltree='$xml_target_sdk')"
+              exit 1
+            fi
+
+            # H2. Branding icons & Gateway native library / Android 11 checks
+            if ! printf '%s\n' "$zip_listing" | awk '{print $NF}' | grep -Eq '^res/.*\.png$'; then
+              echo "::error::$label is missing compiled PNG branding/icon resources under res/"
+              exit 1
+            fi
+
             if [ "$expected_pkg" = "com.stoqwise.smsgateway" ]; then
               if [[ "$native_line" != *"arm64-v8a"* ]] || [[ "$native_line" != *"armeabi-v7a"* ]]; then
-                echo "::error::$label native ABIs missing ARM support: $native_line"
+                echo "::error::$label native ABIs missing required ARM support (arm64-v8a & armeabi-v7a): '${native_line:-none}'"
                 exit 1
               fi
-              local manifest_tree
-              manifest_tree="$("$AAPT2" dump xmltree "$apk_path" --file AndroidManifest.xml)"
               if ! printf '%s\n' "$manifest_tree" | grep -qiE "extractNativeLibs.*(=true|\(type 0x12\)0xffffffff)"; then
                 echo "::error::$label AndroidManifest.xml does not have extractNativeLibs=true"
                 exit 1
               fi
+              for abi in arm64-v8a armeabi-v7a; do
+                for so_name in libbarhopper_v3.so libimage_processing_util_jni.so; do
+                  local so_path="lib/${abi}/${so_name}"
+                  local so_method
+                  so_method="$(printf '%s\n' "$zip_listing" | awk -v target="$so_path" '$NF == target { print $2; exit }')"
+                  if [ -z "$so_method" ]; then
+                    echo "::error::$label missing required native library inside APK: $so_path"
+                    exit 1
+                  fi
+                  if [ "$so_method" = "Stored" ]; then
+                    echo "::error::$label native library $so_path is Stored (uncompressed) despite useLegacyPackaging=true; expected Deflated compression for extractNativeLibs=true"
+                    exit 1
+                  fi
+                done
+              done
+              local stored_so_list
+              stored_so_list="$(printf '%s\n' "$zip_listing" | awk '$NF ~ /^lib\/.*\.so$/ && $2 == "Stored" { print $NF }')"
+              if [ -n "$stored_so_list" ]; then
+                echo "::error::$label contains Stored (uncompressed) native .so libraries while extractNativeLibs=true: $stored_so_list"
+                exit 1
+              fi
+              echo "Gateway native library check passed: arm64-v8a & armeabi-v7a contain compressed native libraries with extractNativeLibs=true"
             fi
 
-            local file_size
-            file_size="$(stat -c%s "$apk_path")"
             local file_sha256
             file_sha256="$(sha256sum "$apk_path" | awk '{print $1}')"
 
-            echo "Verified $label: pkg=$actual_pkg versionName=$ver_name versionCode=$ver_code minSdk=$min_sdk targetSdk=$target_sdk abis=${native_line:-none} size=$file_size sha256=$file_sha256 cert=$cert_sha256"
+            echo "Verified $label: pkg=$actual_pkg label='${app_label:-STOQWISE}' versionName=$ver_name versionCode=$ver_code minSdk=$min_sdk targetSdk=$target_sdk v2=$v2_verified v3=$v3_verified signers=$signer_count abis=${native_line:-none} size=$file_size sha256=$file_sha256 cert=$cert_sha256"
 
             if [ "$expected_pkg" = "com.stoqwise.app" ]; then
               MAIN_VER_NAME="$ver_name"
               MAIN_VER_CODE="$ver_code"
+              MAIN_APP_LABEL="${app_label:-STOQWISE}"
               MAIN_SHA256="$file_sha256"
               MAIN_CERT_SHA256="$cert_sha256"
               MAIN_SIZE="$file_size"
               MAIN_MIN_SDK="$min_sdk"
+              MAIN_TARGET_SDK="$target_sdk"
+              MAIN_V2="$v2_verified"
+              MAIN_V3="$v3_verified"
+              MAIN_SIGNERS="$signer_count"
               echo "main_version_name=$ver_name" >> "$GITHUB_OUTPUT"
               echo "main_version_code=$ver_code" >> "$GITHUB_OUTPUT"
               echo "main_sha256=$file_sha256" >> "$GITHUB_OUTPUT"
@@ -420,10 +715,16 @@ jobs:
             else
               GW_VER_NAME="$ver_name"
               GW_VER_CODE="$ver_code"
+              GW_APP_LABEL="${app_label:-STOQWISE SMS Gateway}"
               GW_SHA256="$file_sha256"
               GW_CERT_SHA256="$cert_sha256"
               GW_SIZE="$file_size"
               GW_MIN_SDK="$min_sdk"
+              GW_TARGET_SDK="$target_sdk"
+              GW_V2="$v2_verified"
+              GW_V3="$v3_verified"
+              GW_SIGNERS="$signer_count"
+              GW_ABIS="$native_line"
               echo "gw_version_name=$ver_name" >> "$GITHUB_OUTPUT"
               echo "gw_version_code=$ver_code" >> "$GITHUB_OUTPUT"
               echo "gw_sha256=$file_sha256" >> "$GITHUB_OUTPUT"
@@ -433,8 +734,13 @@ jobs:
             fi
           }
 
-          verify_apk "$ASSETS_DIR/STOQWISE-main-release.apk" "com.stoqwise.app" "STOQWISE Main App"
-          verify_apk "$ASSETS_DIR/STOQWISE-sms-gateway-release.apk" "com.stoqwise.smsgateway" "STOQWISE SMS Gateway"
+          verify_apk "$ASSETS_DIR/STOQWISE-main-release.apk" "com.stoqwise.app" "com.stoqwise.app.MainActivity" "STOQWISE Main App"
+          verify_apk "$ASSETS_DIR/STOQWISE-sms-gateway-release.apk" "com.stoqwise.smsgateway" "com.stoqwise.smsgateway.MainActivity" "STOQWISE SMS Gateway"
+
+          if [ "${GATEWAY_SEPARATE_KEY:-false}" = "false" ] && [ "$MAIN_CERT_SHA256" != "$GW_CERT_SHA256" ]; then
+            echo "::error::Signing certificate mismatch between Main App ($MAIN_CERT_SHA256) and Gateway ($GW_CERT_SHA256)"
+            exit 1
+          fi
 
           (
             cd "$ASSETS_DIR"
@@ -450,11 +756,18 @@ jobs:
             echo ""
             echo "--- 1. STOQWISE Main App (com.stoqwise.app) ---"
             "$APKSIGNER" verify --verbose --print-certs "$ASSETS_DIR/STOQWISE-main-release.apk"
-            "$AAPT2" dump badging "$ASSETS_DIR/STOQWISE-main-release.apk" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:"
+            echo "package: name='com.stoqwise.app' versionCode='$MAIN_VER_CODE' versionName='$MAIN_VER_NAME'"
+            echo "application-label:'$MAIN_APP_LABEL'"
+            echo "sdkVersion:'$MAIN_MIN_SDK'"
+            echo "targetSdkVersion:'$MAIN_TARGET_SDK'"
             echo ""
             echo "--- 2. STOQWISE SMS Gateway (com.stoqwise.smsgateway) ---"
             "$APKSIGNER" verify --verbose --print-certs "$ASSETS_DIR/STOQWISE-sms-gateway-release.apk"
-            "$AAPT2" dump badging "$ASSETS_DIR/STOQWISE-sms-gateway-release.apk" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:"
+            echo "package: name='com.stoqwise.smsgateway' versionCode='$GW_VER_CODE' versionName='$GW_VER_NAME'"
+            echo "application-label:'$GW_APP_LABEL'"
+            echo "sdkVersion:'$GW_MIN_SDK'"
+            echo "targetSdkVersion:'$GW_TARGET_SDK'"
+            echo "$GW_ABIS"
             echo ""
             echo "--- SHA-256 Checksums ---"
             cat "$ASSETS_DIR/SHA256SUMS.txt"
@@ -467,19 +780,19 @@ jobs:
             printf "### 1. STOQWISE Main App (\`com.stoqwise.app\`)\n"
             printf -- "- **APK Asset:** \`STOQWISE-main-release.apk\`\n"
             printf -- "- **Version:** \`v%s\` (versionCode \`%s\`)\n" "$MAIN_VER_NAME" "$MAIN_VER_CODE"
-            printf -- "- **Min SDK:** API %s\n" "$MAIN_MIN_SDK"
+            printf -- "- **SDK Compatibility:** minSdk \`API %s\` · targetSdk \`API %s\`\n" "$MAIN_MIN_SDK" "$MAIN_TARGET_SDK"
             printf -- "- **APK Size:** %s bytes\n" "$MAIN_SIZE"
             printf -- "- **APK SHA-256:** \`%s\`\n" "$MAIN_SHA256"
             printf -- "- **Signing Certificate SHA-256:** \`%s\`\n" "$MAIN_CERT_SHA256"
-            printf -- "- **Signature Verification:** Verified via \`apksigner verify\` (v1/v2/v3)\n\n"
+            printf -- "- **Signature Verification:** Verified via \`apksigner\` (v2=%s, v3=%s, signers=%s) & \`zipalign\`\n\n" "$MAIN_V2" "$MAIN_V3" "$MAIN_SIGNERS"
             printf "### 2. STOQWISE SMS Gateway (\`com.stoqwise.smsgateway\`)\n"
             printf -- "- **APK Asset:** \`STOQWISE-sms-gateway-release.apk\`\n"
             printf -- "- **Version:** \`v%s\` (versionCode \`%s\`)\n" "$GW_VER_NAME" "$GW_VER_CODE"
-            printf -- "- **Min SDK:** API %s\n" "$GW_MIN_SDK"
+            printf -- "- **SDK Compatibility:** minSdk \`API %s\` · targetSdk \`API %s\`\n" "$GW_MIN_SDK" "$GW_TARGET_SDK"
             printf -- "- **APK Size:** %s bytes\n" "$GW_SIZE"
             printf -- "- **APK SHA-256:** \`%s\`\n" "$GW_SHA256"
             printf -- "- **Signing Certificate SHA-256:** \`%s\`\n" "$GW_CERT_SHA256"
-            printf -- "- **Signature Verification:** Verified via \`apksigner verify\` (v1/v2/v3)\n"
+            printf -- "- **Signature Verification:** Verified via \`apksigner\` (v2=%s, v3=%s, signers=%s) & \`zipalign\`\n" "$GW_V2" "$GW_V3" "$GW_SIGNERS"
           } > "$RUNNER_TEMP/release-notes.md"
 
       - name: Clean temporary keystores before release publication
