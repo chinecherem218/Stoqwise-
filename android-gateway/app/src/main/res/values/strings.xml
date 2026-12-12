@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">STOQWISE SMS Gateway</string>
+    <string name="gateway_channel_name">STOQWISE SMS Gateway Service</string>
+    <string name="gateway_channel_desc">Keeps your SIM gateway connected to poll and dispatch queued SMS jobs.</string>
+</resources>

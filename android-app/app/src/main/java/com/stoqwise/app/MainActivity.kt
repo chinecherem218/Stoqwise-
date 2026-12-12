@@ -1,0 +1,553 @@
+package com.stoqwise.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Message
+import android.provider.MediaStore
+import android.util.Base64
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.DownloadListener
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.stoqwise.app.databinding.ActivityMainBinding
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var connectivityManager: ConnectivityManager
+
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingCameraPhotoUri: Uri? = null
+    private var hasMainFrameError = false
+    private var lastLoadedUrl: String = BuildConfig.STOQWISE_BASE_URL
+
+    private val allowedHost: String by lazy {
+        Uri.parse(BuildConfig.STOQWISE_BASE_URL).host.orEmpty().lowercase(Locale.US)
+    }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val callback = filePathCallback
+            filePathCallback = null
+            if (callback == null) return@registerForActivityResult
+
+            if (result.resultCode != RESULT_OK) {
+                pendingCameraPhotoUri = null
+                callback.onReceiveValue(null)
+                return@registerForActivityResult
+            }
+
+            val data = result.data
+            val clipData = data?.clipData
+            val uris = when {
+                clipData != null && clipData.itemCount > 0 -> {
+                    Array(clipData.itemCount) { index -> clipData.getItemAt(index).uri }
+                }
+                data?.data != null -> arrayOf(data.data!!)
+                pendingCameraPhotoUri != null -> arrayOf(pendingCameraPhotoUri!!)
+                else -> null
+            }
+            pendingCameraPhotoUri = null
+            callback.onReceiveValue(uris)
+        }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            runOnUiThread {
+                if (hasMainFrameError) {
+                    reloadCurrentPage()
+                }
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        registerConnectivityMonitor()
+        requestNotificationPermissionIfNeeded()
+
+        configureCookies()
+        configureWebView()
+        configureBackNavigation()
+
+        binding.swipeRefresh.setColorSchemeResources(R.color.stoq_royal, R.color.stoq_orange)
+        binding.swipeRefresh.setOnRefreshListener {
+            reloadCurrentPage()
+        }
+        binding.swipeRefresh.setOnChildScrollUpCallback { _, _ ->
+            binding.webView.scrollY > 0
+        }
+
+        binding.retryButton.setOnClickListener {
+            reloadCurrentPage()
+        }
+
+        val initialUrl = resolveLaunchUrl(intent)
+        if (savedInstanceState != null) {
+            binding.webView.restoreState(savedInstanceState)
+        } else if (isNetworkConnected()) {
+            binding.webView.loadUrl(initialUrl)
+        } else {
+            lastLoadedUrl = initialUrl
+            showOfflineOverlay(getString(R.string.offline_subtitle))
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val target = resolveLaunchUrl(intent)
+        if (target.isNotBlank()) {
+            lastLoadedUrl = target
+            binding.webView.loadUrl(target)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        binding.webView.saveState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CookieManager.getInstance().flush()
+    }
+
+    override fun onDestroy() {
+        runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+        CookieManager.getInstance().flush()
+        binding.webView.destroy()
+        super.onDestroy()
+    }
+
+    private fun resolveLaunchUrl(launchIntent: Intent?): String {
+        val dataUri = launchIntent?.data
+        if (dataUri != null && dataUri.scheme == "https" && isInternalStoqwiseHost(dataUri.host)) {
+            return dataUri.toString()
+        }
+        return BuildConfig.STOQWISE_BASE_URL
+    }
+
+    private fun configureCookies() {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(binding.webView, true)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView() {
+        val webView = binding.webView
+        val settings = webView.settings
+
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(true)
+        settings.allowFileAccess = false
+        settings.allowContentAccess = true
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.userAgentString = "${settings.userAgentString} StoqwiseAndroid/${BuildConfig.VERSION_NAME}"
+
+        webView.addJavascriptInterface(BlobDownloadBridge(), "StoqwiseAndroidDownloader")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+
+                if (scheme == "tel" || scheme == "mailto" || scheme == "sms" || scheme == "whatsapp") {
+                    launchExternalIntent(Intent(Intent.ACTION_VIEW, uri))
+                    return true
+                }
+
+                if (scheme == "https" && isInternalStoqwiseHost(uri.host)) {
+                    if (uri.path.orEmpty().lowercase(Locale.US).endsWith(".apk")) {
+                        enqueueApkOrFileDownload(uri.toString(), null, "application/vnd.android.package-archive")
+                        return true
+                    }
+                    return false
+                }
+
+                if (scheme == "https" || scheme == "http") {
+                    openInCustomTab(uri)
+                    return true
+                }
+
+                return true
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (!url.isNullOrBlank() && !url.startsWith("about:")) {
+                    lastLoadedUrl = url
+                }
+                hasMainFrameError = false
+                binding.offlineOverlay.visibility = View.GONE
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                binding.swipeRefresh.isRefreshing = false
+                binding.progressBar.visibility = View.GONE
+                CookieManager.getInstance().flush()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    hasMainFrameError = true
+                    binding.swipeRefresh.isRefreshing = false
+                    binding.progressBar.visibility = View.GONE
+                    showOfflineOverlay(getString(R.string.offline_subtitle))
+                }
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                super.onProgressChanged(view, newProgress)
+                if (newProgress in 1..99) {
+                    binding.progressBar.visibility = View.VISIBLE
+                    binding.progressBar.progress = newProgress
+                } else {
+                    binding.progressBar.visibility = View.GONE
+                }
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val href = view?.hitTestResult?.extra
+                if (!href.isNullOrBlank()) {
+                    openInCustomTab(Uri.parse(href))
+                    return false
+                }
+                val tempWebView = WebView(this@MainActivity).apply {
+                    settings.javaScriptEnabled = true
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            popupView: WebView?,
+                            popupRequest: WebResourceRequest?
+                        ): Boolean {
+                            popupRequest?.url?.let { openInCustomTab(it) }
+                            destroy()
+                            return true
+                        }
+                    }
+                }
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = tempWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                request?.let { permRequest ->
+                    if (permRequest.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+                        if (ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permRequest.grant(permRequest.resources)
+                        } else {
+                            permRequest.deny()
+                        }
+                    } else {
+                        permRequest.deny()
+                    }
+                }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+
+                val acceptTypes = fileChooserParams?.acceptTypes?.joinToString(",") ?: "*/*"
+                val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+
+                val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (acceptTypes.isBlank() || acceptTypes == "*/*") "*/*" else "image/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                }
+
+                val extraIntents = mutableListOf<Intent>()
+                if (ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    createCameraCaptureIntent()?.let { extraIntents.add(it) }
+                }
+
+                val chooser = Intent(Intent.ACTION_CHOOSER).apply {
+                    putExtra(Intent.EXTRA_INTENT, contentIntent)
+                    putExtra(Intent.EXTRA_TITLE, "Select file or photo")
+                    if (extraIntents.isNotEmpty()) {
+                        putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toTypedArray())
+                    }
+                }
+
+                return try {
+                    fileChooserLauncher.launch(chooser)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    this@MainActivity.filePathCallback = null
+                    Toast.makeText(this@MainActivity, "No file picker available.", Toast.LENGTH_SHORT).show()
+                    false
+                }
+            }
+        }
+
+        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            when {
+                url.startsWith("data:", ignoreCase = true) -> saveDataUrlDownload(url, contentDisposition, mimeType)
+                url.startsWith("blob:", ignoreCase = true) -> {
+                    val filename = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    val safeFile = filename.replace("'", "")
+                    val safeMime = (mimeType ?: "application/octet-stream").replace("'", "")
+                    val js = """
+                        (async function() {
+                          try {
+                            const resp = await fetch('$url');
+                            const blob = await resp.blob();
+                            const reader = new FileReader();
+                            reader.onloadend = function() {
+                              if (typeof reader.result === 'string') {
+                                window.StoqwiseAndroidDownloader.saveBase64(reader.result, '$safeFile', '$safeMime');
+                              }
+                            };
+                            reader.readAsDataURL(blob);
+                          } catch (e) {}
+                        })();
+                    """.trimIndent()
+                    webView.evaluateJavascript(js, null)
+                }
+                else -> enqueueApkOrFileDownload(url, contentDisposition, mimeType, userAgent)
+            }
+        })
+    }
+
+    private fun configureBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (binding.offlineOverlay.visibility == View.VISIBLE) {
+                    finish()
+                } else if (binding.webView.canGoBack()) {
+                    binding.webView.goBack()
+                } else {
+                    finish()
+                }
+            }
+        })
+    }
+
+    private fun reloadCurrentPage() {
+        if (!isNetworkConnected()) {
+            binding.swipeRefresh.isRefreshing = false
+            showOfflineOverlay(getString(R.string.offline_subtitle))
+            return
+        }
+        hasMainFrameError = false
+        binding.offlineOverlay.visibility = View.GONE
+        val current = binding.webView.url
+        if (current.isNullOrBlank() || current.startsWith("about:")) {
+            binding.webView.loadUrl(lastLoadedUrl.ifBlank { BuildConfig.STOQWISE_BASE_URL })
+        } else {
+            binding.webView.reload()
+        }
+    }
+
+    private fun showOfflineOverlay(message: String) {
+        binding.offlineMessage.text = message
+        binding.offlineOverlay.visibility = View.VISIBLE
+    }
+
+    private fun isInternalStoqwiseHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        val h = host.lowercase(Locale.US)
+        if (h == allowedHost) return true
+        return h.endsWith(".run.app") && h.contains("rpjpoig4u2vbsyvdgjkvlg")
+    }
+
+    private fun openInCustomTab(uri: Uri) {
+        try {
+            val customTabsIntent = CustomTabsIntent.Builder()
+                .setShowTitle(true)
+                .build()
+            customTabsIntent.launchUrl(this, uri)
+        } catch (_: Exception) {
+            launchExternalIntent(Intent(Intent.ACTION_VIEW, uri))
+        }
+    }
+
+    private fun launchExternalIntent(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "No app installed to handle this action.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun createCameraCaptureIntent(): Intent? {
+        return try {
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val imageFile = File.createTempFile("STOQWISE_${timestamp}_", ".jpg", cacheDir)
+            val uri = FileProvider.getUriForFile(this, "${BuildConfig.APPLICATION_ID}.fileprovider", imageFile)
+            pendingCameraPhotoUri = uri
+            Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+        } catch (_: Exception) {
+            pendingCameraPhotoUri = null
+            null
+        }
+    }
+
+    private fun enqueueApkOrFileDownload(
+        url: String,
+        contentDisposition: String?,
+        mimeType: String?,
+        userAgent: String? = null
+    ) {
+        try {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setTitle(fileName)
+                setDescription("Downloading from STOQWISE")
+                if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+                val cookies = CookieManager.getInstance().getCookie(url)
+                if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
+                if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            openInCustomTab(Uri.parse(url))
+        }
+    }
+
+    private fun saveDataUrlDownload(dataUrl: String, contentDisposition: String?, mimeType: String?) {
+        val commaIndex = dataUrl.indexOf(',')
+        if (commaIndex <= 0) return
+        val fileName = URLUtil.guessFileName(dataUrl, contentDisposition, mimeType)
+        val payload = dataUrl.substring(commaIndex + 1)
+        val isBase64 = dataUrl.substring(0, commaIndex).contains(";base64", ignoreCase = true)
+        try {
+            val bytes = if (isBase64) Base64.decode(payload, Base64.DEFAULT) else payload.toByteArray()
+            val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: cacheDir
+            val outFile = File(dir, fileName)
+            FileOutputStream(outFile).use { it.write(bytes) }
+            val uri = FileProvider.getUriForFile(this, "${BuildConfig.APPLICATION_ID}.fileprovider", outFile)
+            val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType ?: "*/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Toast.makeText(this, "Saved $fileName", Toast.LENGTH_SHORT).show()
+            runCatching { startActivity(Intent.createChooser(openIntent, "Open $fileName")) }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Unable to save exported file.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun registerConnectivityMonitor() {
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { connectivityManager.registerNetworkCallback(request, networkCallback) }
+    }
+
+    private fun isNetworkConnected(): Boolean {
+        val active = connectivityManager.activeNetwork ?: return false
+        val caps = connectivityManager.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    inner class BlobDownloadBridge {
+        @JavascriptInterface
+        fun saveBase64(dataUrl: String, fileName: String, mimeType: String) {
+            runOnUiThread {
+                saveDataUrlDownload(dataUrl, "attachment; filename=\"$fileName\"", mimeType)
+            }
+        }
+    }
+}

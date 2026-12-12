@@ -1,0 +1,13 @@
+# STOQWISE Logistics & Transport Network Robots Configuration
+User-agent: *
+Allow: /
+Allow: /portal
+Allow: /terms
+Allow: /privacy
+Allow: /sitemap.xml
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+Sitemap: /sitemap.xml

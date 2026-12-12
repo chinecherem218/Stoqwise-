@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">STOQWISE</string>
+    <string name="offline_title">No Internet Connection</string>
+    <string name="offline_subtitle">STOQWISE requires a network connection to sync parcels, consignments, and company records. Check your mobile data or Wi-Fi and try again.</string>
+    <string name="retry_connection">Retry Connection</string>
+    <string name="open_gateway_hint">Looking for SIM SMS Gateway? Install STOQWISE SMS Gateway separately.</string>
+</resources>

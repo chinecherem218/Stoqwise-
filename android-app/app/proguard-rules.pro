@@ -1,0 +1,3 @@
+-keepattributes *Annotation*
+-keep class com.stoqwise.app.** { *; }
+-dontwarn android.webkit.**

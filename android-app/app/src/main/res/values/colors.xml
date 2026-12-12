@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="stoq_navy">#101C36</color>
+    <color name="stoq_royal">#2457D6</color>
+    <color name="stoq_orange">#FF922E</color>
+    <color name="stoq_canvas">#F5F8FF</color>
+    <color name="stoq_border">#C5D6F5</color>
+    <color name="stoq_slate">#475569</color>
+</resources>

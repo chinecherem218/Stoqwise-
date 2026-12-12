@@ -1,0 +1,347 @@
+name: STOQWISE Android Release Build, Sign & Verify
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'android-v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Android versionName (optional, e.g. 1.0.1)'
+        required: false
+        default: ''
+      version_code:
+        description: 'Android integer versionCode (optional, e.g. 2)'
+        required: false
+        default: ''
+      release_tag:
+        description: 'Release tag name for manual run (optional, e.g. android-v1.0.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-sign-verify-release:
+    name: Build, Sign, Verify & Publish Android APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out STOQWISE repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK (API 35 & Build-Tools 35.0.0)
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 35 platform and build-tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Validate release signing secrets and materialize keystores securely
+        env:
+          MAIN_KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MAIN_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MAIN_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MAIN_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GW_KS_B64: ${{ secrets.ANDROID_GATEWAY_KEYSTORE_BASE64 }}
+          GW_KS_PASS: ${{ secrets.ANDROID_GATEWAY_KEYSTORE_PASSWORD }}
+          GW_KEY_ALIAS: ${{ secrets.ANDROID_GATEWAY_KEY_ALIAS }}
+          GW_KEY_PASS: ${{ secrets.ANDROID_GATEWAY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MAIN_KS_B64" ] || [ -z "$MAIN_KS_PASS" ] || [ -z "$MAIN_KEY_ALIAS" ] || [ -z "$MAIN_KEY_PASS" ]; then
+            echo "::error::Missing required GitHub Actions signing secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/keys"
+          chmod 700 "$RUNNER_TEMP/keys"
+
+          echo "$MAIN_KS_B64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/keys/stoqwise-main.jks"
+          chmod 600 "$RUNNER_TEMP/keys/stoqwise-main.jks"
+          test -s "$RUNNER_TEMP/keys/stoqwise-main.jks"
+
+          if [ -n "$GW_KS_B64" ]; then
+            if [ -z "$GW_KS_PASS" ] || [ -z "$GW_KEY_ALIAS" ] || [ -z "$GW_KEY_PASS" ]; then
+              echo "::error::ANDROID_GATEWAY_KEYSTORE_BASE64 was set without ANDROID_GATEWAY_KEYSTORE_PASSWORD, ANDROID_GATEWAY_KEY_ALIAS, or ANDROID_GATEWAY_KEY_PASSWORD."
+              exit 1
+            fi
+            echo "$GW_KS_B64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
+            chmod 600 "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
+            test -s "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
+            echo "GATEWAY_SEPARATE_KEY=true" >> "$GITHUB_ENV"
+          else
+            cp "$RUNNER_TEMP/keys/stoqwise-main.jks" "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
+            chmod 600 "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
+            echo "GATEWAY_SEPARATE_KEY=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Resolve release tag and version overrides
+        run: |
+          set -euo pipefail
+          TAG_INPUT="${{ github.event.inputs.release_tag }}"
+          VER_NAME_INPUT="${{ github.event.inputs.version_name }}"
+          VER_CODE_INPUT="${{ github.event.inputs.version_code }}"
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            RESOLVED_TAG="${{ github.ref_name }}"
+          elif [ -n "$TAG_INPUT" ]; then
+            RESOLVED_TAG="$TAG_INPUT"
+          else
+            RESOLVED_TAG="android-v1.0.0-b${{ github.run_number }}"
+          fi
+
+          if [ -z "$VER_NAME_INPUT" ] && [[ "${{ github.ref_name }}" =~ ^(android-)?v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
+            VER_NAME_INPUT="${BASH_REMATCH[2]}"
+          fi
+
+          echo "RESOLVED_RELEASE_TAG=$RESOLVED_TAG" >> "$GITHUB_ENV"
+          if [ -n "$VER_NAME_INPUT" ]; then
+            echo "ANDROID_VERSION_NAME=$VER_NAME_INPUT" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$VER_CODE_INPUT" ]; then
+            echo "ANDROID_VERSION_CODE=$VER_CODE_INPUT" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build & sign STOQWISE Main App (com.stoqwise.app)
+        working-directory: android-app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/keys/stoqwise-main.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          MAIN_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$MAIN_APK" ]; then
+            echo "::error::Expected signed Main App APK not found at $MAIN_APK"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/release-assets"
+          cp "$MAIN_APK" "$RUNNER_TEMP/release-assets/STOQWISE-main-release.apk"
+
+      - name: Test, build & sign STOQWISE SMS Gateway (com.stoqwise.smsgateway)
+        working-directory: android-gateway
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/keys/stoqwise-gateway.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.GATEWAY_SEPARATE_KEY == 'true' && secrets.ANDROID_GATEWAY_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ env.GATEWAY_SEPARATE_KEY == 'true' && secrets.ANDROID_GATEWAY_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ env.GATEWAY_SEPARATE_KEY == 'true' && secrets.ANDROID_GATEWAY_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          GW_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$GW_APK" ]; then
+            echo "::error::Expected signed SMS Gateway APK not found at $GW_APK"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/release-assets"
+          cp "$GW_APK" "$RUNNER_TEMP/release-assets/STOQWISE-sms-gateway-release.apk"
+
+      - name: Verify APK signatures, package IDs, versions & SHA-256 checksums
+        id: verify
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+          ASSETS_DIR="$RUNNER_TEMP/release-assets"
+          RELEASE_DATE_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          verify_apk() {
+            local apk_path="$1"
+            local expected_pkg="$2"
+            local label="$3"
+
+            echo "=== Verifying $label ($apk_path) ==="
+            "$APKSIGNER" verify --verbose "$apk_path"
+            local certs_out
+            certs_out="$("$APKSIGNER" verify --print-certs "$apk_path")"
+            local cert_sha256
+            cert_sha256="$(echo "$certs_out" | grep -i 'Signer #1 certificate SHA-256 digest:' | head -n1 | awk -F': ' '{print $2}' | tr -d '[:space:]')"
+            if [ -z "$cert_sha256" ]; then
+              echo "::error::Failed to extract SHA-256 certificate digest for $label"
+              exit 1
+            fi
+
+            local badging
+            badging="$("$AAPT2" dump badging "$apk_path")"
+            local pkg_line
+            pkg_line="$(echo "$badging" | grep '^package:')"
+            local actual_pkg
+            actual_pkg="$(echo "$pkg_line" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
+            local ver_code
+            ver_code="$(echo "$pkg_line" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+            local ver_name
+            ver_name="$(echo "$pkg_line" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+            local min_sdk
+            min_sdk="$(echo "$badging" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p" | head -n1)"
+
+            if [ "$actual_pkg" != "$expected_pkg" ]; then
+              echo "::error::$label package mismatch: expected '$expected_pkg', got '$actual_pkg'"
+              exit 1
+            fi
+            if [ -z "$ver_code" ] || [ -z "$ver_name" ]; then
+              echo "::error::$label missing versionCode or versionName"
+              exit 1
+            fi
+
+            local file_size
+            file_size="$(stat -c%s "$apk_path")"
+            local file_sha256
+            file_sha256="$(sha256sum "$apk_path" | awk '{print $1}')"
+
+            echo "Verified $label: pkg=$actual_pkg versionName=$ver_name versionCode=$ver_code minSdk=$min_sdk size=$file_size sha256=$file_sha256 cert=$cert_sha256"
+
+            if [ "$expected_pkg" = "com.stoqwise.app" ]; then
+              MAIN_VER_NAME="$ver_name"
+              MAIN_VER_CODE="$ver_code"
+              MAIN_SHA256="$file_sha256"
+              MAIN_CERT_SHA256="$cert_sha256"
+              MAIN_SIZE="$file_size"
+              MAIN_MIN_SDK="$min_sdk"
+              echo "main_version_name=$ver_name" >> "$GITHUB_OUTPUT"
+              echo "main_version_code=$ver_code" >> "$GITHUB_OUTPUT"
+              echo "main_sha256=$file_sha256" >> "$GITHUB_OUTPUT"
+              echo "main_cert_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
+              echo "main_size=$file_size" >> "$GITHUB_OUTPUT"
+              echo "main_min_sdk=$min_sdk" >> "$GITHUB_OUTPUT"
+            else
+              GW_VER_NAME="$ver_name"
+              GW_VER_CODE="$ver_code"
+              GW_SHA256="$file_sha256"
+              GW_CERT_SHA256="$cert_sha256"
+              GW_SIZE="$file_size"
+              GW_MIN_SDK="$min_sdk"
+              echo "gw_version_name=$ver_name" >> "$GITHUB_OUTPUT"
+              echo "gw_version_code=$ver_code" >> "$GITHUB_OUTPUT"
+              echo "gw_sha256=$file_sha256" >> "$GITHUB_OUTPUT"
+              echo "gw_cert_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
+              echo "gw_size=$file_size" >> "$GITHUB_OUTPUT"
+              echo "gw_min_sdk=$min_sdk" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
+          verify_apk "$ASSETS_DIR/STOQWISE-main-release.apk" "com.stoqwise.app" "STOQWISE Main App"
+          verify_apk "$ASSETS_DIR/STOQWISE-sms-gateway-release.apk" "com.stoqwise.smsgateway" "STOQWISE SMS Gateway"
+
+          (
+            cd "$ASSETS_DIR"
+            sha256sum STOQWISE-main-release.apk STOQWISE-sms-gateway-release.apk > SHA256SUMS.txt
+          )
+
+          {
+            echo "STOQWISE Android Release Verification Report"
+            echo "=========================================="
+            echo "Release Tag: $RESOLVED_RELEASE_TAG"
+            echo "Release Date (UTC): $RELEASE_DATE_UTC"
+            echo "Git Commit: ${{ github.sha }}"
+            echo ""
+            echo "--- 1. STOQWISE Main App (com.stoqwise.app) ---"
+            "$APKSIGNER" verify --verbose --print-certs "$ASSETS_DIR/STOQWISE-main-release.apk"
+            "$AAPT2" dump badging "$ASSETS_DIR/STOQWISE-main-release.apk" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:"
+            echo ""
+            echo "--- 2. STOQWISE SMS Gateway (com.stoqwise.smsgateway) ---"
+            "$APKSIGNER" verify --verbose --print-certs "$ASSETS_DIR/STOQWISE-sms-gateway-release.apk"
+            "$AAPT2" dump badging "$ASSETS_DIR/STOQWISE-sms-gateway-release.apk" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:"
+            echo ""
+            echo "--- SHA-256 Checksums ---"
+            cat "$ASSETS_DIR/SHA256SUMS.txt"
+          } > "$ASSETS_DIR/verification-report.txt"
+
+          {
+            printf "## STOQWISE Android Release (%s)\n\n" "$RESOLVED_RELEASE_TAG"
+            printf -- "- **Release Date (UTC):** %s\n" "$RELEASE_DATE_UTC"
+            printf -- "- **Repository Commit:** \`%s\`\n\n" "${{ github.sha }}"
+            printf "### 1. STOQWISE Main App (\`com.stoqwise.app\`)\n"
+            printf -- "- **APK Asset:** \`STOQWISE-main-release.apk\`\n"
+            printf -- "- **Version:** \`v%s\` (versionCode \`%s\`)\n" "$MAIN_VER_NAME" "$MAIN_VER_CODE"
+            printf -- "- **Min SDK:** API %s\n" "$MAIN_MIN_SDK"
+            printf -- "- **APK Size:** %s bytes\n" "$MAIN_SIZE"
+            printf -- "- **APK SHA-256:** \`%s\`\n" "$MAIN_SHA256"
+            printf -- "- **Signing Certificate SHA-256:** \`%s\`\n" "$MAIN_CERT_SHA256"
+            printf -- "- **Signature Verification:** Verified via \`apksigner verify\` (v1/v2/v3)\n\n"
+            printf "### 2. STOQWISE SMS Gateway (\`com.stoqwise.smsgateway\`)\n"
+            printf -- "- **APK Asset:** \`STOQWISE-sms-gateway-release.apk\`\n"
+            printf -- "- **Version:** \`v%s\` (versionCode \`%s\`)\n" "$GW_VER_NAME" "$GW_VER_CODE"
+            printf -- "- **Min SDK:** API %s\n" "$GW_MIN_SDK"
+            printf -- "- **APK Size:** %s bytes\n" "$GW_SIZE"
+            printf -- "- **APK SHA-256:** \`%s\`\n" "$GW_SHA256"
+            printf -- "- **Signing Certificate SHA-256:** \`%s\`\n" "$GW_CERT_SHA256"
+            printf -- "- **Signature Verification:** Verified via \`apksigner verify\` (v1/v2/v3)\n"
+          } > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Clean temporary keystores before release publication
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - name: Publish verified APKs and checksums to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ env.RESOLVED_RELEASE_TAG }}
+          name: STOQWISE Android ${{ env.RESOLVED_RELEASE_TAG }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            ${{ runner.temp }}/release-assets/STOQWISE-main-release.apk
+            ${{ runner.temp }}/release-assets/STOQWISE-sms-gateway-release.apk
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
+            ${{ runner.temp }}/release-assets/verification-report.txt
+
+      - name: Sync verified releases to STOQWISE server (if configured)
+        if: ${{ secrets.STOQWISE_RELEASE_PUBLISH_SECRET != '' && vars.STOQWISE_SERVER_URL != '' }}
+        env:
+          PUBLISH_SECRET: ${{ secrets.STOQWISE_RELEASE_PUBLISH_SECRET }}
+          SERVER_URL: ${{ vars.STOQWISE_SERVER_URL }}
+          ASSETS_DIR: ${{ runner.temp }}/release-assets
+        run: |
+          set -euo pipefail
+          BASE="${SERVER_URL%/}"
+          curl -fsS -X POST "$BASE/api/gateway/releases/publish" \
+            -H "Authorization: Bearer $PUBLISH_SECRET" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            -H "X-Package-Id: com.stoqwise.app" \
+            -H "X-Version-Name: ${{ steps.verify.outputs.main_version_name }}" \
+            -H "X-Version-Code: ${{ steps.verify.outputs.main_version_code }}" \
+            -H "X-Signing-Cert-Sha256: ${{ steps.verify.outputs.main_cert_sha256 }}" \
+            -H "X-Apk-Sha256: ${{ steps.verify.outputs.main_sha256 }}" \
+            -H "X-Build-Source: ci_github_actions" \
+            -H "X-Release-Notes: GitHub Release ${{ env.RESOLVED_RELEASE_TAG }}" \
+            --data-binary "@$ASSETS_DIR/STOQWISE-main-release.apk"
+
+          curl -fsS -X POST "$BASE/api/gateway/releases/publish" \
+            -H "Authorization: Bearer $PUBLISH_SECRET" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            -H "X-Package-Id: com.stoqwise.smsgateway" \
+            -H "X-Version-Name: ${{ steps.verify.outputs.gw_version_name }}" \
+            -H "X-Version-Code: ${{ steps.verify.outputs.gw_version_code }}" \
+            -H "X-Signing-Cert-Sha256: ${{ steps.verify.outputs.gw_cert_sha256 }}" \
+            -H "X-Apk-Sha256: ${{ steps.verify.outputs.gw_sha256 }}" \
+            -H "X-Build-Source: ci_github_actions" \
+            -H "X-Release-Notes: GitHub Release ${{ env.RESOLVED_RELEASE_TAG }}" \
+            --data-binary "@$ASSETS_DIR/STOQWISE-sms-gateway-release.apk"

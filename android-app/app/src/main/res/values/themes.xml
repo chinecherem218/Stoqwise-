@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Stoqwise" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/stoq_royal</item>
+        <item name="colorPrimaryVariant">@color/stoq_navy</item>
+        <item name="colorSecondary">@color/stoq_orange</item>
+        <item name="android:statusBarColor">@color/stoq_navy</item>
+        <item name="android:navigationBarColor">@color/stoq_navy</item>
+    </style>
+
+    <style name="Theme.Stoqwise.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/stoq_navy</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Stoqwise</item>
+    </style>
+</resources>

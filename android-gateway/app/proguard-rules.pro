@@ -1,0 +1,3 @@
+-keepattributes *Annotation*
+-keepclassmembers class com.stoqwise.smsgateway.** { *; }
+-dontwarn org.json.**

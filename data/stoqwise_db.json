@@ -1,0 +1,130 @@
+{
+  "companies": [
+    {
+      "id": "comp_1793873348158_312",
+      "name": "Chinez Groups",
+      "code": "CG-NG",
+      "profile": "Transport & Parcel Logistics Services",
+      "contactEmail": "okorochinecheremwisdom@gmail.com",
+      "contactPhone": "09126254032",
+      "address": "Central Terminal",
+      "state": "Abia",
+      "createdAt": "2026-11-05T10:09:08.158Z"
+    }
+  ],
+  "users": [
+    {
+      "id": "user_admin_1793873348162",
+      "companyId": "comp_1793873348158_312",
+      "fullName": "Ogadinma Prince Uchendu",
+      "email": "okorochinecheremwisdom@gmail.com",
+      "passwordHash": "5dffcbe11bbef13bbfec59dff5cb81d50ed1cc9fcd3ac7d2ad8274574ef22598f5acfca08ca50861e862bfddd3bb5a7863800dad7c9f89ee7ec55605e6c13254",
+      "salt": "0dce6c529315d50dc81cad2b3c257e44",
+      "role": "admin",
+      "branchId": "br_1793873348159_1",
+      "departmentId": "dept_1793873348160_1",
+      "permissions": {
+        "canRegister": true,
+        "canEdit": true,
+        "canCollect": true,
+        "canViewReports": true,
+        "canAccessAllBranches": true,
+        "canManageEmployees": true,
+        "canManageSettings": true
+      },
+      "status": "active",
+      "createdAt": "2026-11-05T10:09:08.158Z",
+      "lastLoginAt": "2026-11-06T09:02:43.731Z"
+    }
+  ],
+  "departments": [
+    {
+      "id": "dept_1793873348160_1",
+      "companyId": "comp_1793873348158_312",
+      "name": "Parcel Intake & Operations",
+      "description": "Primary parcel receiving and storehouse management.",
+      "status": "active",
+      "createdAt": "2026-11-05T10:09:08.158Z"
+    }
+  ],
+  "branches": [
+    {
+      "id": "br_1793873348159_1",
+      "companyId": "comp_1793873348158_312",
+      "name": "Chinez Groups Main Hub",
+      "code": "MAIN-01",
+      "address": "Main Station",
+      "state": "Abia",
+      "phone": "09126254032",
+      "status": "active",
+      "createdAt": "2026-11-05T10:09:08.158Z"
+    }
+  ],
+  "drivers": [],
+  "vehicles": [],
+  "consignments": [
+    {
+      "id": "cng_cust_1793955473661_157",
+      "companyId": "comp_1793873348158_312",
+      "companyCode": "CG-NG",
+      "code": "79666",
+      "fromCity": "Aba",
+      "toCity": "Lagos",
+      "senderName": "Walk-in Sender",
+      "senderPhone": "",
+      "receiverName": "To be collected",
+      "receiverPhone": "",
+      "driverName": "Pending Depot Verification",
+      "driverPhone": "",
+      "vehicleNumber": "Pending Bus Assignment",
+      "branchId": "br_1793873348159_1",
+      "originBranchId": "br_1793873348159_1",
+      "destinationBranchId": "br_1793873348159_1",
+      "registeredByUserId": "customer_portal",
+      "registeredByName": "Customer Online Registration",
+      "isCustomerInitiated": true,
+      "parcelCount": 1,
+      "collectedCount": 0,
+      "remainingCount": 1,
+      "status": "customer_registered",
+      "storageLocation": "Pre-registered (Awaiting Depot Intake)",
+      "description": "3 cartons of water",
+      "photos": [],
+      "isDamaged": false,
+      "damagePhotos": [],
+      "receivedAt": "2026-11-06T08:57:53.661Z",
+      "createdAt": "2026-11-06T08:57:53.661Z",
+      "updatedAt": "2026-11-06T08:57:53.661Z"
+    }
+  ],
+  "collections": [],
+  "damageReports": [],
+  "missingReports": [],
+  "deletedWaybillCodes": [],
+  "policyAcceptances": [],
+  "auditLogs": [
+    {
+      "companyId": "comp_1793873348158_312",
+      "userId": "user_admin_1793873348162",
+      "userName": "Ogadinma Prince Uchendu",
+      "action": "COMPANY_REGISTERED",
+      "entityType": "COMPANY",
+      "entityId": "comp_1793873348158_312",
+      "details": "Company 'Chinez Groups' registered with admin 'Ogadinma Prince Uchendu'",
+      "id": "aud_1793873348163_588",
+      "timestamp": "2026-11-05T10:09:08.163Z"
+    },
+    {
+      "companyId": "comp_1793873348158_312",
+      "userId": "customer_portal",
+      "userName": "Online Customer",
+      "action": "CUSTOMER_WAYBILL_INITIATED",
+      "entityType": "CONSIGNMENT",
+      "entityId": "cng_cust_1793955473661_157",
+      "newValue": "Waybill Code: 79666, Route: Aba -> Lagos, Parcels: 1",
+      "details": "Customer initiated waybill online before depot visit",
+      "id": "aud_1793955473661_231",
+      "timestamp": "2026-11-06T08:57:53.661Z"
+    }
+  ]
+}
