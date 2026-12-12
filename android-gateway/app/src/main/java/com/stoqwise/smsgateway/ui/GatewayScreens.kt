@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,9 +54,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.stoqwise.smsgateway.BuildConfig
 import com.stoqwise.smsgateway.R
@@ -78,6 +81,18 @@ private val Cobalt = Color(0xFF2457D6)
 private val Orange = Color(0xFFFF922E)
 private val SurfaceBg = Color(0xFFF5F8FF)
 private val CardBorder = Color(0xFFDCE6FA)
+
+@Composable
+private fun StoqwiseGatewayLogoBadge(size: Dp = 44.dp) {
+    Image(
+        painter = painterResource(R.drawable.stoqwise_brand_logo),
+        contentDescription = "STOQWISE Logo",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(12.dp))
+    )
+}
 
 @Composable
 fun StoqwiseGatewayRoot() {
@@ -140,20 +155,25 @@ fun PermissionSetupScreen(onContinue: () -> Unit) {
                 .padding(20.dp)
         ) {
             Column {
-                Text(
-                    text = "STOQWISE SMS Gateway",
-                    color = Orange,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Device Permission Setup",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.headlineSmall
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StoqwiseGatewayLogoBadge(size = 44.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "STOQWISE SMS Gateway",
+                            color = Orange,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Text(
+                            text = "Device Permission Setup",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = "This app turns your phone's SIM card into an authorized SMS gateway. Grant SMS & SIM permissions to continue.",
                     color = Color(0xFFC5D6F5),
@@ -307,10 +327,15 @@ fun PairDeviceScreen(
             color = Navy
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
-                Text("STOQWISE SMS GATEWAY", color = Orange, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Pair This Android Phone", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
-                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StoqwiseGatewayLogoBadge(size = 44.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("STOQWISE SMS GATEWAY", color = Orange, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                        Text("Pair This Android Phone", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     "Scan the QR code from your STOQWISE Gateway dashboard or enter your server URL and 8-character pairing code.",
                     color = Color(0xFFC5D6F5),
@@ -462,10 +487,18 @@ fun GatewayDashboardScreen(onOpenPermissions: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("STOQWISE SMS GATEWAY", color = Orange, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                        Text(runtime.deviceName.ifBlank { prefs.deviceName }, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StoqwiseGatewayLogoBadge(size = 42.dp)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("STOQWISE SMS GATEWAY", color = Orange, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                            Text(runtime.deviceName.ifBlank { prefs.deviceName }, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        }
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))

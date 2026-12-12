@@ -1,124 +1,184 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/stoq_canvas">
-
-    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-        android:id="@+id/swipeRefresh"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent">
-
-        <WebView
-            android:id="@+id/webView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
-
-    <ProgressBar
-        android:id="@+id/progressBar"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="3dp"
-        android:indeterminate="false"
-        android:max="100"
-        android:progressTint="@color/stoq_orange"
-        android:visibility="gone" />
+    android:background="@color/stoq_canvas"
+    android:orientation="vertical">
 
     <LinearLayout
-        android:id="@+id/initialLoadingOverlay"
+        android:id="@+id/appHeaderBar"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@color/stoq_canvas"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="28dp"
-        android:visibility="gone">
+        android:layout_height="52dp"
+        android:background="@color/stoq_navy"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="8dp">
 
         <ImageView
-            android:layout_width="76dp"
-            android:layout_height="76dp"
+            android:id="@+id/headerLogo"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:contentDescription="@string/app_name"
-            android:src="@drawable/ic_launcher_foreground" />
+            android:scaleType="fitCenter"
+            android:src="@drawable/stoqwise_brand_logo" />
+
+        <TextView
+            android:id="@+id/headerTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:letterSpacing="0.06"
+            android:text="@string/app_name"
+            android:textColor="@android:color/white"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/headerHomeButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/home_action"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_nav_home" />
+
+        <ImageButton
+            android:id="@+id/headerRefreshButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/refresh_action"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_nav_refresh" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            android:id="@+id/swipeRefresh"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <WebView
+                android:id="@+id/webView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
         <ProgressBar
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_marginTop="20dp"
-            android:indeterminateTint="@color/stoq_royal" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:gravity="center"
-            android:text="@string/loading_stoqwise"
-            android:textColor="@color/stoq_navy"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/offlineOverlay"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@color/stoq_canvas"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="28dp"
-        android:visibility="gone">
-
-        <ImageView
-            android:layout_width="76dp"
-            android:layout_height="76dp"
-            android:contentDescription="@string/app_name"
-            android:src="@drawable/ic_launcher_foreground" />
-
-        <TextView
-            android:id="@+id/offlineTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:gravity="center"
-            android:text="@string/offline_title"
-            android:textColor="@color/stoq_navy"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/offlineMessage"
+            android:id="@+id/progressBar"
+            style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_height="3dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progressTint="@color/stoq_orange"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/initialLoadingOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/stoq_canvas"
             android:gravity="center"
-            android:lineSpacingMultiplier="1.3"
-            android:text="@string/offline_subtitle"
-            android:textColor="@color/stoq_slate"
-            android:textSize="14sp" />
+            android:orientation="vertical"
+            android:padding="28dp"
+            android:visibility="gone">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/retryButton"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_marginTop="24dp"
-            android:backgroundTint="@color/stoq_royal"
-            android:paddingStart="28dp"
-            android:paddingEnd="28dp"
-            android:text="@string/retry_connection"
-            android:textAllCaps="false"
-            android:textColor="@android:color/white"
-            android:textStyle="bold" />
+            <ImageView
+                android:layout_width="88dp"
+                android:layout_height="88dp"
+                android:contentDescription="@string/app_name"
+                android:scaleType="fitCenter"
+                android:src="@drawable/stoqwise_brand_logo" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/homeButton"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginTop="10dp"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:text="@string/open_home_page"
-            android:textAllCaps="false"
-            android:textColor="@color/stoq_navy" />
-    </LinearLayout>
-</FrameLayout>
+            <ProgressBar
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginTop="20dp"
+                android:indeterminateTint="@color/stoq_royal" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:gravity="center"
+                android:text="@string/loading_stoqwise"
+                android:textColor="@color/stoq_navy"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/offlineOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/stoq_canvas"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="28dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="88dp"
+                android:layout_height="88dp"
+                android:contentDescription="@string/app_name"
+                android:scaleType="fitCenter"
+                android:src="@drawable/stoqwise_brand_logo" />
+
+            <TextView
+                android:id="@+id/offlineTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:gravity="center"
+                android:text="@string/offline_title"
+                android:textColor="@color/stoq_navy"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/offlineMessage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:lineSpacingMultiplier="1.3"
+                android:text="@string/offline_subtitle"
+                android:textColor="@color/stoq_slate"
+                android:textSize="14sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/retryButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginTop="24dp"
+                android:backgroundTint="@color/stoq_royal"
+                android:paddingStart="28dp"
+                android:paddingEnd="28dp"
+                android:text="@string/retry_connection"
+                android:textAllCaps="false"
+                android:textColor="@android:color/white"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/homeButton"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="@string/open_home_page"
+                android:textAllCaps="false"
+                android:textColor="@color/stoq_navy" />
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>

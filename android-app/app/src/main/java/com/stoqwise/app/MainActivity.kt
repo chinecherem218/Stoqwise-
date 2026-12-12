@@ -122,6 +122,18 @@ class MainActivity : AppCompatActivity() {
             binding.webView.scrollY > 0
         }
 
+        binding.headerLogo.setOnClickListener {
+            loadHomePage()
+        }
+
+        binding.headerHomeButton.setOnClickListener {
+            loadHomePage()
+        }
+
+        binding.headerRefreshButton.setOnClickListener {
+            reloadCurrentPage()
+        }
+
         binding.retryButton.setOnClickListener {
             reloadCurrentPage()
         }

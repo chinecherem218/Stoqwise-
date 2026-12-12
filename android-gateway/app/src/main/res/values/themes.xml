@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.StoqwiseGateway" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#101C36</item>
-        <item name="android:navigationBarColor">#101C36</item>
+        <item name="android:statusBarColor">@color/stoq_navy</item>
+        <item name="android:navigationBarColor">@color/stoq_navy</item>
+    </style>
+
+    <style name="Theme.StoqwiseGateway.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/stoq_navy</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/stoqwise_splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.StoqwiseGateway</item>
     </style>
 </resources>

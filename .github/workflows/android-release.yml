@@ -223,7 +223,7 @@ jobs:
           elif [ -n "$TAG_INPUT" ]; then
             RESOLVED_TAG="$TAG_INPUT"
           else
-            RESOLVED_TAG="android-v1.0.0-b${RUN_NUMBER}"
+            RESOLVED_TAG="android-v1.0.1-b${RUN_NUMBER}"
           fi
 
           if [ -z "$VER_NAME_INPUT" ] && [[ "$REF_NAME" =~ ^(android-)?v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
@@ -309,7 +309,20 @@ jobs:
 
             echo "=== Verifying $label ($apk_path) ==="
             "$ZIPALIGN" -c -p 4 "$apk_path"
-            "$APKSIGNER" verify --verbose "$apk_path"
+            local verify_verbose
+            verify_verbose="$("$APKSIGNER" verify --verbose "$apk_path")"
+            printf '%s\n' "$verify_verbose"
+            if ! printf '%s\n' "$verify_verbose" | grep -qi "APK Signature Scheme v2: true"; then
+              echo "::error::$label is missing APK Signature Scheme v2 (required for Android 11+)"
+              exit 1
+            fi
+            local arsc_line
+            arsc_line="$(unzip -lv "$apk_path" resources.arsc | awk '/resources\.arsc/ { print; exit }')"
+            echo "resources.arsc zip entry ($label): $arsc_line"
+            if [[ "$arsc_line" != *"Stored"* ]]; then
+              echo "::error::$label resources.arsc must be Stored (uncompressed) for Android 11+ compatibility"
+              exit 1
+            fi
             local certs_out
             certs_out="$("$APKSIGNER" verify --print-certs "$apk_path")"
             local cert_sha256
@@ -354,6 +367,10 @@ jobs:
             fi
             if [ -z "$launchable_line" ]; then
               echo "::error::$label is missing a launchable-activity entry"
+              exit 1
+            fi
+            if ! [[ "$min_sdk" =~ ^[0-9]+$ ]] || [ "$min_sdk" -gt 30 ]; then
+              echo "::error::$label minSdkVersion ($min_sdk) is incompatible with Android 11 (API 30)"
               exit 1
             fi
             if [ "$expected_pkg" = "com.stoqwise.smsgateway" ]; then

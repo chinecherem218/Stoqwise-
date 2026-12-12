@@ -10,7 +10,7 @@
 
     <style name="Theme.Stoqwise.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/stoq_navy</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/stoqwise_splash_logo</item>
         <item name="postSplashScreenTheme">@style/Theme.Stoqwise</item>
     </style>
 </resources>

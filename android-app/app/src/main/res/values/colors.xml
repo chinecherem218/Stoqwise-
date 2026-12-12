@@ -6,4 +6,5 @@
     <color name="stoq_canvas">#F5F8FF</color>
     <color name="stoq_border">#C5D6F5</color>
     <color name="stoq_slate">#475569</color>
+    <color name="stoq_icon_bg">#EDEDED</color>
 </resources>

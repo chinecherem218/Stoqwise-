@@ -10,4 +10,6 @@
     <string name="retry_connection">Retry Connection</string>
     <string name="open_home_page">Open Home Page</string>
     <string name="open_gateway_hint">Looking for SIM SMS Gateway? Install STOQWISE SMS Gateway separately.</string>
+    <string name="home_action">Return to STOQWISE home</string>
+    <string name="refresh_action">Refresh current page</string>
 </resources>
