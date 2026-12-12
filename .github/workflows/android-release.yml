@@ -312,15 +312,26 @@ jobs:
             local verify_verbose
             verify_verbose="$("$APKSIGNER" verify --verbose "$apk_path")"
             printf '%s\n' "$verify_verbose"
-            if ! printf '%s\n' "$verify_verbose" | grep -qi "APK Signature Scheme v2: true"; then
-              echo "::error::$label is missing APK Signature Scheme v2 (required for Android 11+)"
+
+            local v2_verified
+            v2_verified="$(printf '%s\n' "$verify_verbose" | awk -F': ' 'tolower($0) ~ /^verified using v2 scheme \(apk signature scheme v2\):/ { gsub(/[[:space:]]/, "", $2); print tolower($2); exit }')"
+            if [ "$v2_verified" != "true" ]; then
+              echo "::error::$label is missing APK Signature Scheme v2 (required for Android 11+; reported v2='$v2_verified')"
               exit 1
             fi
-            local arsc_line
-            arsc_line="$(unzip -lv "$apk_path" resources.arsc | awk '/resources\.arsc/ { print; exit }')"
-            echo "resources.arsc zip entry ($label): $arsc_line"
-            if [[ "$arsc_line" != *"Stored"* ]]; then
-              echo "::error::$label resources.arsc must be Stored (uncompressed) for Android 11+ compatibility"
+
+            local signer_count
+            signer_count="$(printf '%s\n' "$verify_verbose" | awk -F': ' 'tolower($0) ~ /^number of signers:/ { gsub(/[[:space:]]/, "", $2); print $2; exit }')"
+            if ! [[ "$signer_count" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::$label has invalid signer count: '${signer_count:-none}'"
+              exit 1
+            fi
+
+            local arsc_method
+            arsc_method="$(unzip -lv "$apk_path" resources.arsc | awk '$NF == "resources.arsc" { print $2; exit }')"
+            echo "resources.arsc zip compression method ($label): ${arsc_method:-missing}"
+            if [ "$arsc_method" != "Stored" ]; then
+              echo "::error::$label resources.arsc must be Stored (uncompressed) for Android 11+ compatibility (got '${arsc_method:-missing}')"
               exit 1
             fi
             local certs_out
