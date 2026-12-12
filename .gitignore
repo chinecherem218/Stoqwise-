@@ -8,7 +8,12 @@ coverage/
 !.env.example
 .keys/
 *.jks
+*.p12
 *.keystore
+*.b64
+*.pem
+signing.env
+keystore-credentials.txt
 keystore.properties
 local.properties
 android-app/app/build/

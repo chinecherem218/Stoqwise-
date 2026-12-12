@@ -439,6 +439,10 @@ function shouldSkipSourceFile(relPath: string): boolean {
     normalized.endsWith('.jks') ||
     normalized.endsWith('.keystore') ||
     normalized.endsWith('.p12') ||
+    normalized.endsWith('.b64') ||
+    normalized.endsWith('.pem') ||
+    normalized.endsWith('signing.env') ||
+    normalized.endsWith('keystore-credentials.txt') ||
     normalized.endsWith('keystore.properties') ||
     normalized.endsWith('local.properties')
   ) {

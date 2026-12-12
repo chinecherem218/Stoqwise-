@@ -41,6 +41,13 @@ val hasReleaseSigningConfig = !releaseStoreFilePath.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank() &&
     file(releaseStoreFilePath).exists()
 
+val isCiReleaseBuild = System.getenv("CI")?.equals("true", ignoreCase = true) == true &&
+    gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+
+if (isCiReleaseBuild && !hasReleaseSigningConfig) {
+    throw org.gradle.api.GradleException("Missing release signing configuration in CI. Ensure ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD are set.")
+}
+
 android {
     namespace = "com.stoqwise.app"
     compileSdk = 35
