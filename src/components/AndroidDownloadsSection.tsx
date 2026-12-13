@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   Download,
-  Package,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -104,12 +103,20 @@ export const AndroidDownloadsSection: React.FC<AndroidDownloadsSectionProps> = (
                 <div className="space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3">
-                      <div
-                        className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                          isMain ? 'bg-[#101C36] text-white' : 'bg-[#0D9488] text-white'
-                        }`}
-                      >
-                        {isMain ? <Package className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}
+                      <div className="relative w-11 h-11 rounded-xl overflow-hidden border border-slate-200 bg-white shrink-0 shadow-2xs">
+                        <img
+                          src="/assets/aistudio/1794745645915_b3e090ec.jpg"
+                          alt={app.appName}
+                          className="w-full h-full object-cover"
+                        />
+                        {!isMain && (
+                          <span
+                            title="SMS Gateway Companion"
+                            className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-tl-md bg-[#0D9488] text-white flex items-center justify-center"
+                          >
+                            <Smartphone className="w-2.5 h-2.5" />
+                          </span>
+                        )}
                       </div>
                       <div>
                         <h3 className="text-base font-bold text-slate-900">{app.appName}</h3>
@@ -230,6 +237,11 @@ export const DownloadsPageView: React.FC<{ onBack: () => void }> = ({ onBack }) 
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to STOQWISE</span>
             </button>
+            <img
+              src="/assets/aistudio/1794745645915_b3e090ec.jpg"
+              alt="STOQWISE Logo"
+              className="w-8 h-8 rounded-lg object-cover border border-[#DCE6FA] bg-white shrink-0"
+            />
             <span className="font-bold text-base tracking-tight text-[#101C36]">
               STOQWISE Android &amp; PWA Downloads
             </span>

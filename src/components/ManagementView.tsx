@@ -1315,6 +1315,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
                         <td className="py-3.5 px-6 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-2">
                             <button
+                              type="button"
                               onClick={() => toggleEmployeeStatus(emp)}
                               className={`text-xs font-bold px-3 py-1.5 rounded-xl border transition-colors cursor-pointer ${
                                 emp.status === 'active'
@@ -1327,6 +1328,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
 
                             {user?.role === 'admin' && emp.id !== user.id && (
                               <button
+                                type="button"
                                 onClick={() => {
                                   setDeleteError(null);
                                   setEmployeeToDelete(emp);

@@ -1,19 +1,27 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { setNativeSwipeRefreshLocked } from '../utils/formDraftStorage';
 
 let openModalCount = 0;
 let previousBodyOverflow = '';
 let previousHtmlOverflow = '';
-const closeStack: Array<() => void> = [];
+const closeStack: Array<{ close: () => void; allowEscape: boolean }> = [];
 
 interface ModalPortalProps {
   children: React.ReactNode;
   onClose?: () => void;
+  closeOnEscape?: boolean;
 }
 
-export const ModalPortal: React.FC<ModalPortalProps> = ({ children, onClose }) => {
+export const ModalPortal: React.FC<ModalPortalProps> = ({
+  children,
+  onClose,
+  closeOnEscape = true,
+}) => {
   const onCloseRef = useRef(onClose);
+  const closeOnEscapeRef = useRef(closeOnEscape);
   onCloseRef.current = onClose;
+  closeOnEscapeRef.current = closeOnEscape;
 
   useEffect(() => {
     if (openModalCount === 0) {
@@ -21,16 +29,19 @@ export const ModalPortal: React.FC<ModalPortalProps> = ({ children, onClose }) =
       previousHtmlOverflow = document.documentElement.style.overflow;
       document.body.style.overflow = 'hidden';
       document.documentElement.style.overflow = 'hidden';
+      setNativeSwipeRefreshLocked(true);
     }
     openModalCount += 1;
 
-    const handler = () => {
-      onCloseRef.current?.();
+    const entry = {
+      close: () => onCloseRef.current?.(),
+      allowEscape: closeOnEscapeRef.current,
     };
-    closeStack.push(handler);
+    closeStack.push(entry);
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && closeStack[closeStack.length - 1] === handler) {
+      const top = closeStack[closeStack.length - 1];
+      if (e.key === 'Escape' && top === entry && closeOnEscapeRef.current) {
         onCloseRef.current?.();
       }
     };
@@ -38,7 +49,7 @@ export const ModalPortal: React.FC<ModalPortalProps> = ({ children, onClose }) =
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      const idx = closeStack.lastIndexOf(handler);
+      const idx = closeStack.lastIndexOf(entry);
       if (idx !== -1) {
         closeStack.splice(idx, 1);
       }
@@ -46,6 +57,7 @@ export const ModalPortal: React.FC<ModalPortalProps> = ({ children, onClose }) =
       if (openModalCount === 0) {
         document.body.style.overflow = previousBodyOverflow;
         document.documentElement.style.overflow = previousHtmlOverflow;
+        setNativeSwipeRefreshLocked(false);
       }
     };
   }, []);

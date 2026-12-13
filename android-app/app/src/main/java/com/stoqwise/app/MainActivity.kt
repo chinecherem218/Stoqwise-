@@ -55,12 +55,25 @@ class MainActivity : AppCompatActivity() {
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraPhotoUri: Uri? = null
+    private var pendingFileChooserParams: WebChromeClient.FileChooserParams? = null
+    private var cameraPermissionAttempted = false
+    private var swipeRefreshLocked = false
     private var hasMainFrameError = false
     private var isInitialPageLoad = true
     private var lastLoadedUrl: String = BuildConfig.STOQWISE_BASE_URL
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    private val cameraPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+            val callback = filePathCallback
+            val params = pendingFileChooserParams
+            pendingFileChooserParams = null
+            if (callback != null) {
+                launchFileChooserInternal(callback, params)
+            }
+        }
 
     private val fileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -119,7 +132,7 @@ class MainActivity : AppCompatActivity() {
             reloadCurrentPage()
         }
         binding.swipeRefresh.setOnChildScrollUpCallback { _, _ ->
-            binding.webView.scrollY > 0
+            swipeRefreshLocked || binding.webView.scrollY > 0 || binding.webView.canScrollVertically(-1)
         }
 
         binding.headerLogo.setOnClickListener {
@@ -227,6 +240,7 @@ class MainActivity : AppCompatActivity() {
         settings.userAgentString = "${settings.userAgentString} StoqwiseAndroid/${BuildConfig.VERSION_NAME}"
 
         webView.addJavascriptInterface(BlobDownloadBridge(), "StoqwiseAndroidDownloader")
+        webView.addJavascriptInterface(UiBridge(), "StoqwiseAndroidUi")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -259,6 +273,8 @@ class MainActivity : AppCompatActivity() {
                 if (!url.isNullOrBlank() && !url.startsWith("about:")) {
                     lastLoadedUrl = url
                 }
+                swipeRefreshLocked = false
+                binding.swipeRefresh.isEnabled = true
                 hasMainFrameError = false
                 binding.offlineOverlay.visibility = View.GONE
             }
@@ -396,41 +412,28 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 this@MainActivity.filePathCallback?.onReceiveValue(null)
                 this@MainActivity.filePathCallback = filePathCallback
+                this@MainActivity.pendingFileChooserParams = null
 
-                val acceptTypes = fileChooserParams?.acceptTypes?.joinToString(",") ?: "*/*"
-                val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                val acceptTypes = fileChooserParams?.acceptTypes?.joinToString(",")?.lowercase(Locale.US).orEmpty()
+                val wantsImageOrAny =
+                    acceptTypes.isBlank() ||
+                        acceptTypes.contains("image") ||
+                        acceptTypes.contains("*/*") ||
+                        fileChooserParams?.isCaptureEnabled == true
 
-                val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = if (acceptTypes.isBlank() || acceptTypes == "*/*") "*/*" else "image/*"
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                val hasCameraPerm = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+
+                if (!hasCameraPerm && wantsImageOrAny && !cameraPermissionAttempted) {
+                    cameraPermissionAttempted = true
+                    pendingFileChooserParams = fileChooserParams
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    return true
                 }
 
-                val extraIntents = mutableListOf<Intent>()
-                if (ContextCompat.checkSelfPermission(
-                        this@MainActivity,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                ) {
-                    createCameraCaptureIntent()?.let { extraIntents.add(it) }
-                }
-
-                val chooser = Intent(Intent.ACTION_CHOOSER).apply {
-                    putExtra(Intent.EXTRA_INTENT, contentIntent)
-                    putExtra(Intent.EXTRA_TITLE, "Select file or photo")
-                    if (extraIntents.isNotEmpty()) {
-                        putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toTypedArray())
-                    }
-                }
-
-                return try {
-                    fileChooserLauncher.launch(chooser)
-                    true
-                } catch (_: ActivityNotFoundException) {
-                    this@MainActivity.filePathCallback = null
-                    Toast.makeText(this@MainActivity, "No file picker available.", Toast.LENGTH_SHORT).show()
-                    false
-                }
+                return launchFileChooserInternal(filePathCallback, fileChooserParams)
             }
         }
 
@@ -650,11 +653,89 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun launchFileChooserInternal(
+        callback: ValueCallback<Array<Uri>>?,
+        fileChooserParams: WebChromeClient.FileChooserParams?
+    ): Boolean {
+        val acceptTypes = fileChooserParams?.acceptTypes?.joinToString(",")?.lowercase(Locale.US) ?: "*/*"
+        val allowMultiple = fileChooserParams?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val isCapture = fileChooserParams?.isCaptureEnabled == true
+        val hasCameraPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (isCapture && hasCameraPerm) {
+            val captureIntent = createCameraCaptureIntent()
+            if (captureIntent != null && captureIntent.resolveActivity(packageManager) != null) {
+                return try {
+                    fileChooserLauncher.launch(captureIntent)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    pendingCameraPhotoUri = null
+                    launchChooserFallback(acceptTypes, allowMultiple, includeCamera = false, callback = callback)
+                }
+            }
+        }
+
+        return launchChooserFallback(acceptTypes, allowMultiple, includeCamera = hasCameraPerm, callback = callback)
+    }
+
+    private fun launchChooserFallback(
+        acceptTypes: String,
+        allowMultiple: Boolean,
+        includeCamera: Boolean,
+        callback: ValueCallback<Array<Uri>>?
+    ): Boolean {
+        val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (acceptTypes.isBlank() || acceptTypes == "*/*") "*/*" else "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+        }
+
+        val extraIntents = mutableListOf<Intent>()
+        if (includeCamera) {
+            createCameraCaptureIntent()?.let { extraIntents.add(it) }
+        }
+
+        val chooser = Intent(Intent.ACTION_CHOOSER).apply {
+            putExtra(Intent.EXTRA_INTENT, contentIntent)
+            putExtra(Intent.EXTRA_TITLE, "Select file or photo")
+            if (extraIntents.isNotEmpty()) {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toTypedArray())
+            }
+        }
+
+        return try {
+            fileChooserLauncher.launch(chooser)
+            true
+        } catch (_: ActivityNotFoundException) {
+            pendingCameraPhotoUri = null
+            callback?.onReceiveValue(null)
+            this.filePathCallback = null
+            Toast.makeText(this, "No file picker available.", Toast.LENGTH_SHORT).show()
+            false
+        }
+    }
+
     inner class BlobDownloadBridge {
         @JavascriptInterface
         fun saveBase64(dataUrl: String, fileName: String, mimeType: String) {
             runOnUiThread {
                 saveDataUrlDownload(dataUrl, "attachment; filename=\"$fileName\"", mimeType)
+            }
+        }
+    }
+
+    inner class UiBridge {
+        @JavascriptInterface
+        fun setSwipeRefreshLocked(locked: Boolean) {
+            runOnUiThread {
+                swipeRefreshLocked = locked
+                binding.swipeRefresh.isEnabled = !locked
+                if (locked) {
+                    binding.swipeRefresh.isRefreshing = false
+                }
             }
         }
     }

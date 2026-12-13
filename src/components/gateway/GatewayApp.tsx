@@ -240,9 +240,14 @@ export const GatewayApp: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('home')}
-            className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            STOQWISE SMS Gateway
+            <img
+              src="/assets/aistudio/1794745645915_b3e090ec.jpg"
+              alt="STOQWISE Logo"
+              className="w-8 h-8 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+            />
+            <span>STOQWISE SMS Gateway</span>
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">

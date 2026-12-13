@@ -37,6 +37,11 @@ import { GatewayApp } from './components/gateway/GatewayApp';
 import { DownloadsPageView } from './components/AndroidDownloadsSection';
 import { OfflineIndicator } from './hooks/usePWAInstall';
 import { Consignment, CURRENT_POLICY_VERSIONS } from './types';
+import {
+  CONSIGNMENT_MODAL_OPEN_KEY,
+  PORTAL_MODAL_OPEN_KEY,
+  removeSessionKey,
+} from './utils/formDraftStorage';
 
 const MainLayout: React.FC = () => {
   const isOwnerAdminRoute =
@@ -52,9 +57,23 @@ const MainLayout: React.FC = () => {
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // Modals state
-  const [isRegisterModalOpen, setIsRegisterModalOpen] = useState(false);
-  const [isCustomerPortalOpen, setIsCustomerPortalOpen] = useState(false);
+  // Modals state (persisted across mobile camera / process-recreation reloads)
+  const [isRegisterModalOpen, setIsRegisterModalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(CONSIGNMENT_MODAL_OPEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [isCustomerPortalOpen, setIsCustomerPortalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(PORTAL_MODAL_OPEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [selectedConsignment, setSelectedConsignment] = useState<Consignment | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isCollectionModalOpen, setIsCollectionModalOpen] = useState(false);
@@ -139,6 +158,32 @@ const MainLayout: React.FC = () => {
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (isRegisterModalOpen) {
+        window.sessionStorage.setItem(CONSIGNMENT_MODAL_OPEN_KEY, '1');
+      } else {
+        removeSessionKey(CONSIGNMENT_MODAL_OPEN_KEY);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [isRegisterModalOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (isCustomerPortalOpen) {
+        window.sessionStorage.setItem(PORTAL_MODAL_OPEN_KEY, '1');
+      } else {
+        removeSessionKey(PORTAL_MODAL_OPEN_KEY);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [isCustomerPortalOpen]);
 
   // Whenever an authenticated user is loaded, verify their policy acceptance status on the server
   useEffect(() => {
@@ -468,16 +513,15 @@ const MainLayout: React.FC = () => {
       />
 
       {isCustomerPortalOpen && (
-        <ModalPortal onClose={() => setIsCustomerPortalOpen(false)}>
+        <ModalPortal closeOnEscape={false} onClose={() => setIsCustomerPortalOpen(false)}>
           <div
-            onClick={() => setIsCustomerPortalOpen(false)}
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-hidden"
+            className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl max-h-[90vh] overflow-y-auto overscroll-contain rounded-3xl"
+              className="w-full max-w-2xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] min-h-0 overflow-y-auto overscroll-contain touch-pan-y rounded-none sm:rounded-3xl"
             >
               <CustomerWaybillPortal
                 initialCompanyCode={company?.code || portalInitialCode || ''}

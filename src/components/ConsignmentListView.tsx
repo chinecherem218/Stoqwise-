@@ -262,6 +262,7 @@ export const ConsignmentListView: React.FC<ConsignmentListViewProps> = ({
 
         <div className="flex items-center gap-2.5 shrink-0">
           <button
+            type="button"
             onClick={() => setIsExportModalOpen(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[42px] bg-white hover:bg-[#EEF4FF] text-[#101C36] rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
           >
@@ -271,6 +272,7 @@ export const ConsignmentListView: React.FC<ConsignmentListViewProps> = ({
             </span>
           </button>
           <button
+            type="button"
             onClick={hasFullAccess ? onOpenRegister : onNavigateToBilling || onOpenRegister}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[42px] bg-gradient-to-r from-[#2457D6] to-[#1D46B8] hover:from-[#2F66EE] hover:to-[#2457D6] text-white rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-md shadow-[#2457D6]/30"
           >

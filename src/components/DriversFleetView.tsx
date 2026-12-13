@@ -339,6 +339,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
             <>
               {activeTab === 'drivers' ? (
                 <button
+                  type="button"
                   onClick={() => {
                     setDriverFormError(null);
                     setShowAddDriverModal(true);
@@ -350,6 +351,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
                 </button>
               ) : (
                 <button
+                  type="button"
                   onClick={() => {
                     setVehicleFormError(null);
                     setShowAddVehicleModal(true);
@@ -382,6 +384,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
           />
           {searchQuery && (
             <button
+              type="button"
               onClick={() => setSearchQuery('')}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#101C36] text-xs cursor-pointer"
             >
@@ -484,6 +487,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
 
                   <div className="pt-3 border-t border-[#DCE6FA]">
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         openDriverModal(item.driver);
@@ -578,6 +582,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
 
                   <div className="pt-3 border-t border-[#DCE6FA]">
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         setSelectedVehicle(item.vehicle);
@@ -646,6 +651,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={() => setSelectedDriver(null)}
                   className="text-slate-300 hover:text-white p-1.5 rounded-xl hover:bg-white/10 cursor-pointer"
                 >
@@ -793,6 +799,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
 
             <div className="px-6 py-3.5 bg-[#EEF4FF] border-t border-[#DCE6FA] flex justify-end">
               <button
+                type="button"
                 onClick={() => setSelectedDriver(null)}
                 className="px-4 py-2 bg-white hover:bg-[#DCE6FA] border border-[#C5D6F5] text-[#101C36] font-bold rounded-xl text-xs transition-colors cursor-pointer"
               >
@@ -833,6 +840,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setSelectedVehicle(null)}
                 className="text-slate-300 hover:text-white p-1.5 rounded-xl hover:bg-white/10 cursor-pointer"
               >
@@ -915,6 +923,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
 
             <div className="px-6 py-3.5 bg-[#EEF4FF] border-t border-[#DCE6FA] flex justify-end">
               <button
+                type="button"
                 onClick={() => setSelectedVehicle(null)}
                 className="px-4 py-2 bg-white hover:bg-[#DCE6FA] border border-[#C5D6F5] text-[#101C36] font-bold rounded-xl text-xs transition-colors cursor-pointer"
               >
@@ -945,6 +954,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
                 <span>Register Carrier Driver</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setShowAddDriverModal(false)}
                 className="text-slate-300 hover:text-white p-1.5 rounded-xl hover:bg-white/10 cursor-pointer"
               >
@@ -1042,6 +1052,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
                 <span>Add Fleet Vehicle</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setShowAddVehicleModal(false)}
                 className="text-slate-300 hover:text-white p-1.5 rounded-xl hover:bg-white/10 cursor-pointer"
               >

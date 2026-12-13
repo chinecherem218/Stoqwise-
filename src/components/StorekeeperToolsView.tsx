@@ -517,6 +517,7 @@ export const StorekeeperToolsView: React.FC = () => {
                 <div className="flex justify-between items-center pb-3 border-b border-[#DCE6FA]">
                   <h3 className="font-bold text-[#101C36] text-sm">Printable Sticker Label</h3>
                   <button
+                    type="button"
                     onClick={() => window.print()}
                     className="px-4 py-2 bg-[#101C36] hover:bg-[#1A2D54] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
                   >

@@ -1,12 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useSync } from '../context/SyncContext';
 import { useAuth } from '../context/AuthContext';
 import { Consignment, Driver } from '../types';
 import { generateConsignmentPDF } from '../utils/exportUtils';
 import { compressImageFile } from '../utils/imageUtils';
 import {
+  CONSIGNMENT_DRAFT_FIELDS_KEY,
+  CONSIGNMENT_DRAFT_MEDIA_KEY,
+  CONSIGNMENT_MODAL_OPEN_KEY,
+  clearDraftMedia,
+  loadDraftMedia,
+  readSessionJson,
+  removeSessionKey,
+  saveDraftMedia,
+  writeSessionJson,
+} from '../utils/formDraftStorage';
+import {
   X,
   Upload,
+  Camera,
   Image as ImageIcon,
   Trash2,
   AlertTriangle,
@@ -26,8 +38,36 @@ interface ConsignmentRegistrationModalProps {
   onSuccess?: () => void;
 }
 
-const INPUT_BASE =
-  'w-full px-3.5 py-2.5 min-h-[42px] bg-[#EEF2F6] border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-500 focus:bg-[#F8FAFC] focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 transition-colors';
+interface ConsignmentDraftFields {
+  senderName: string;
+  senderPhone: string;
+  receiverName: string;
+  receiverPhone: string;
+  driverName: string;
+  driverPhone: string;
+  vehicleNumber: string;
+  fromCity: string;
+  toCity: string;
+  driverLookupStatus: 'idle' | 'checking' | 'matched' | 'unregistered';
+  matchedDriver: Driver | null;
+  saveDriverToFleet: boolean;
+  parcelCount: number;
+  storageLocation: string;
+  description: string;
+  branchId: string;
+  waybillPaymentStatus: 'paid' | 'not_paid' | '';
+  waybillPrice: string;
+  storekeepingPaymentStatus: 'paid' | 'not_paid' | '';
+  storekeepingPrice: string;
+  isDamaged: boolean;
+  damageNotes: string;
+  scrollTop: number;
+}
+
+interface ConsignmentDraftMedia {
+  photos: string[];
+  damagePhotos: string[];
+}
 
 export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModalProps> = ({
   isOpen,
@@ -37,35 +77,62 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   const { user, company } = useAuth();
   const { registerConsignment, lookupDriverByMotor, branches, drivers, vehicles, isOnline } = useSync();
 
-  const [senderName, setSenderName] = useState('');
-  const [senderPhone, setSenderPhone] = useState('');
-  const [receiverName, setReceiverName] = useState('');
-  const [receiverPhone, setReceiverPhone] = useState('');
+  const initialDraft = readSessionJson<Partial<ConsignmentDraftFields>>(CONSIGNMENT_DRAFT_FIELDS_KEY);
 
-  const [driverName, setDriverName] = useState('');
-  const [driverPhone, setDriverPhone] = useState('');
-  const [vehicleNumber, setVehicleNumber] = useState('');
-  const [fromCity, setFromCity] = useState('');
-  const [toCity, setToCity] = useState('');
-  const [driverLookupStatus, setDriverLookupStatus] = useState<'idle' | 'checking' | 'matched' | 'unregistered'>('idle');
-  const [matchedDriver, setMatchedDriver] = useState<Driver | null>(null);
+  const [senderName, setSenderName] = useState(() => initialDraft?.senderName ?? '');
+  const [senderPhone, setSenderPhone] = useState(() => initialDraft?.senderPhone ?? '');
+  const [receiverName, setReceiverName] = useState(() => initialDraft?.receiverName ?? '');
+  const [receiverPhone, setReceiverPhone] = useState(() => initialDraft?.receiverPhone ?? '');
+
+  const [driverName, setDriverName] = useState(() => initialDraft?.driverName ?? '');
+  const [driverPhone, setDriverPhone] = useState(() => initialDraft?.driverPhone ?? '');
+  const [vehicleNumber, setVehicleNumber] = useState(() => initialDraft?.vehicleNumber ?? '');
+  const [fromCity, setFromCity] = useState(() => initialDraft?.fromCity ?? '');
+  const [toCity, setToCity] = useState(() => initialDraft?.toCity ?? '');
+  const [driverLookupStatus, setDriverLookupStatus] = useState<
+    'idle' | 'checking' | 'matched' | 'unregistered'
+  >(() =>
+    initialDraft?.driverLookupStatus === 'checking'
+      ? 'idle'
+      : initialDraft?.driverLookupStatus ?? 'idle'
+  );
+  const [matchedDriver, setMatchedDriver] = useState<Driver | null>(
+    () => initialDraft?.matchedDriver ?? null
+  );
   const [driverLookupError, setDriverLookupError] = useState<string | null>(null);
-  const [saveDriverToFleet, setSaveDriverToFleet] = useState(true);
+  const [saveDriverToFleet, setSaveDriverToFleet] = useState(
+    () => initialDraft?.saveDriverToFleet ?? true
+  );
 
-  const [parcelCount, setParcelCount] = useState<number>(1);
-  const [storageLocation, setStorageLocation] = useState('Front Shelf A1');
-  const [description, setDescription] = useState('');
-  const [branchId, setBranchId] = useState(user?.branchId || branches[0]?.id || '');
+  const [parcelCount, setParcelCount] = useState<number>(() =>
+    typeof initialDraft?.parcelCount === 'number' && initialDraft.parcelCount >= 1
+      ? initialDraft.parcelCount
+      : 1
+  );
+  const [storageLocation, setStorageLocation] = useState(
+    () => initialDraft?.storageLocation ?? 'Front Shelf A1'
+  );
+  const [description, setDescription] = useState(() => initialDraft?.description ?? '');
+  const [branchId, setBranchId] = useState(
+    () => initialDraft?.branchId || user?.branchId || branches[0]?.id || ''
+  );
 
-  const [waybillPaymentStatus, setWaybillPaymentStatus] = useState<'paid' | 'not_paid' | ''>('');
-  const [waybillPrice, setWaybillPrice] = useState<string>('');
-  const [storekeepingPaymentStatus, setStorekeepingPaymentStatus] = useState<'paid' | 'not_paid' | ''>('');
-  const [storekeepingPrice, setStorekeepingPrice] = useState<string>('');
+  const [waybillPaymentStatus, setWaybillPaymentStatus] = useState<'paid' | 'not_paid' | ''>(
+    () => initialDraft?.waybillPaymentStatus ?? ''
+  );
+  const [waybillPrice, setWaybillPrice] = useState<string>(() => initialDraft?.waybillPrice ?? '');
+  const [storekeepingPaymentStatus, setStorekeepingPaymentStatus] = useState<
+    'paid' | 'not_paid' | ''
+  >(() => initialDraft?.storekeepingPaymentStatus ?? '');
+  const [storekeepingPrice, setStorekeepingPrice] = useState<string>(
+    () => initialDraft?.storekeepingPrice ?? ''
+  );
 
   const [photos, setPhotos] = useState<string[]>([]);
-  const [isDamaged, setIsDamaged] = useState(false);
-  const [damageNotes, setDamageNotes] = useState('');
+  const [isDamaged, setIsDamaged] = useState(() => Boolean(initialDraft?.isDamaged));
+  const [damageNotes, setDamageNotes] = useState(() => initialDraft?.damageNotes ?? '');
   const [damagePhotos, setDamagePhotos] = useState<string[]>([]);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
 
   const [scanningWaybill, setScanningWaybill] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -77,11 +144,211 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   const [successCode, setSuccessCode] = useState<string | null>(null);
   const [registeredRecord, setRegisteredRecord] = useState<Consignment | null>(null);
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const savedScrollTopRef = useRef<number>(
+    typeof initialDraft?.scrollTop === 'number' ? initialDraft.scrollTop : 0
+  );
+  const pendingScrollRestoreRef = useRef<boolean>(false);
+  const mediaHydratedRef = useRef<boolean>(false);
+  const submittingRef = useRef<boolean>(false);
+
+  const scanInputRef = useRef<HTMLInputElement | null>(null);
+  const parcelCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const parcelGalleryInputRef = useRef<HTMLInputElement | null>(null);
+  const damageCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const damageGalleryInputRef = useRef<HTMLInputElement | null>(null);
+
+  const persistFieldsNow = useCallback(
+    (scrollOverride?: number) => {
+      if (!isOpen || successCode) return;
+      const scrollTop =
+        typeof scrollOverride === 'number'
+          ? scrollOverride
+          : scrollContainerRef.current?.scrollTop ?? savedScrollTopRef.current;
+      savedScrollTopRef.current = scrollTop;
+      const snapshot: ConsignmentDraftFields = {
+        senderName,
+        senderPhone,
+        receiverName,
+        receiverPhone,
+        driverName,
+        driverPhone,
+        vehicleNumber,
+        fromCity,
+        toCity,
+        driverLookupStatus: driverLookupStatus === 'checking' ? 'idle' : driverLookupStatus,
+        matchedDriver,
+        saveDriverToFleet,
+        parcelCount,
+        storageLocation,
+        description,
+        branchId,
+        waybillPaymentStatus,
+        waybillPrice,
+        storekeepingPaymentStatus,
+        storekeepingPrice,
+        isDamaged,
+        damageNotes,
+        scrollTop,
+      };
+      writeSessionJson(CONSIGNMENT_DRAFT_FIELDS_KEY, snapshot);
+    },
+    [
+      isOpen,
+      successCode,
+      senderName,
+      senderPhone,
+      receiverName,
+      receiverPhone,
+      driverName,
+      driverPhone,
+      vehicleNumber,
+      fromCity,
+      toCity,
+      driverLookupStatus,
+      matchedDriver,
+      saveDriverToFleet,
+      parcelCount,
+      storageLocation,
+      description,
+      branchId,
+      waybillPaymentStatus,
+      waybillPrice,
+      storekeepingPaymentStatus,
+      storekeepingPrice,
+      isDamaged,
+      damageNotes,
+    ]
+  );
+
+  const clearPersistedDraft = useCallback(() => {
+    removeSessionKey(CONSIGNMENT_DRAFT_FIELDS_KEY);
+    void clearDraftMedia(CONSIGNMENT_DRAFT_MEDIA_KEY);
+  }, []);
+
+  const resetFormState = useCallback(() => {
+    setSuccessCode(null);
+    setRegisteredRecord(null);
+    setError(null);
+    setSenderName('');
+    setSenderPhone('');
+    setReceiverName('');
+    setReceiverPhone('');
+    setFromCity('');
+    setToCity('');
+    setDriverName('');
+    setDriverPhone('');
+    setVehicleNumber('');
+    setDriverLookupStatus('idle');
+    setMatchedDriver(null);
+    setDriverLookupError(null);
+    setSaveDriverToFleet(true);
+    setParcelCount(1);
+    setStorageLocation('Front Shelf A1');
+    setDescription('');
+    setBranchId(user?.branchId || branches[0]?.id || '');
+    setPhotos([]);
+    setIsDamaged(false);
+    setDamageNotes('');
+    setDamagePhotos([]);
+    setWaybillPaymentStatus('');
+    setWaybillPrice('');
+    setStorekeepingPaymentStatus('');
+    setStorekeepingPrice('');
+    setScanError(null);
+    setScanWarnings([]);
+    setUncertainFields([]);
+    savedScrollTopRef.current = 0;
+  }, [user?.branchId, branches]);
+
   useEffect(() => {
     if (!branchId && (user?.branchId || branches[0]?.id)) {
       setBranchId(user?.branchId || branches[0]?.id || '');
     }
   }, [branchId, user?.branchId, branches]);
+
+  // Hydrate persisted media from IndexedDB when modal opens (survives mobile camera handoff)
+  useEffect(() => {
+    if (!isOpen) {
+      mediaHydratedRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    loadDraftMedia<ConsignmentDraftMedia>(CONSIGNMENT_DRAFT_MEDIA_KEY).then((media) => {
+      if (cancelled) return;
+      if (media) {
+        if (Array.isArray(media.photos) && media.photos.length > 0) {
+          setPhotos((prev) => (prev.length > 0 ? prev : media.photos));
+        }
+        if (Array.isArray(media.damagePhotos) && media.damagePhotos.length > 0) {
+          setDamagePhotos((prev) => (prev.length > 0 ? prev : media.damagePhotos));
+        }
+      }
+      mediaHydratedRef.current = true;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  // Restore exact scrollTop when reopening after an interrupted session
+  useEffect(() => {
+    if (!isOpen || !scrollContainerRef.current) return;
+    if (savedScrollTopRef.current > 0) {
+      const targetTop = savedScrollTopRef.current;
+      requestAnimationFrame(() => {
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = targetTop;
+        }
+      });
+    }
+  }, [isOpen]);
+
+  // Persist scalar/text fields continuously while form is active
+  useEffect(() => {
+    persistFieldsNow();
+  }, [persistFieldsNow]);
+
+  // Persist photos asynchronously in IndexedDB
+  useEffect(() => {
+    if (!isOpen || successCode || !mediaHydratedRef.current) return;
+    void saveDraftMedia<ConsignmentDraftMedia>(CONSIGNMENT_DRAFT_MEDIA_KEY, {
+      photos,
+      damagePhotos,
+    });
+  }, [isOpen, successCode, photos, damagePhotos]);
+
+  // Preserve scroll position across async photo/scan state updates
+  useLayoutEffect(() => {
+    if (pendingScrollRestoreRef.current && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = savedScrollTopRef.current;
+      pendingScrollRestoreRef.current = false;
+    }
+  }, [photos, damagePhotos, scanningWaybill, photoProcessing]);
+
+  const handleModalScroll = () => {
+    if (!scrollContainerRef.current) return;
+    savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
+    persistFieldsNow(scrollContainerRef.current.scrollTop);
+  };
+
+  const triggerFilePicker = (inputRef: React.RefObject<HTMLInputElement | null>) => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (scrollContainerRef.current) {
+      savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
+    }
+    persistFieldsNow(savedScrollTopRef.current);
+    el.value = '';
+    el.click();
+  };
+
+  const handleIntentionalClose = () => {
+    clearPersistedDraft();
+    removeSessionKey(CONSIGNMENT_MODAL_OPEN_KEY);
+    resetFormState();
+    onClose();
+  };
 
   if (!isOpen) return null;
 
@@ -183,23 +450,52 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
+    if (scrollContainerRef.current) {
+      savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
+    }
+
     const fileList = Array.from(files);
     e.target.value = '';
+    setPhotoProcessing(true);
 
-    const compressedList = await Promise.all(
-      fileList.map((file) => compressImageFile(file, 1000, 0.72))
-    );
-    const validPhotos = compressedList.filter(Boolean);
-    if (validPhotos.length === 0) return;
+    try {
+      const compressedList = await Promise.all(
+        fileList.map((file) => compressImageFile(file, 1000, 0.72))
+      );
+      const validPhotos = compressedList.filter(Boolean);
+      if (validPhotos.length === 0) return;
 
-    if (isDamagePhoto) {
-      setDamagePhotos((prev) => [...prev, ...validPhotos]);
-    } else {
-      setPhotos((prev) => [...prev, ...validPhotos]);
+      pendingScrollRestoreRef.current = true;
+      if (isDamagePhoto) {
+        setDamagePhotos((prev) => {
+          const next = [...prev, ...validPhotos];
+          void saveDraftMedia<ConsignmentDraftMedia>(CONSIGNMENT_DRAFT_MEDIA_KEY, {
+            photos,
+            damagePhotos: next,
+          });
+          return next;
+        });
+      } else {
+        setPhotos((prev) => {
+          const next = [...prev, ...validPhotos];
+          void saveDraftMedia<ConsignmentDraftMedia>(CONSIGNMENT_DRAFT_MEDIA_KEY, {
+            photos: next,
+            damagePhotos,
+          });
+          return next;
+        });
+      }
+    } finally {
+      pendingScrollRestoreRef.current = true;
+      setPhotoProcessing(false);
     }
   };
 
   const removePhoto = (index: number, isDamagePhoto = false) => {
+    if (scrollContainerRef.current) {
+      savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
+    }
+    pendingScrollRestoreRef.current = true;
     if (isDamagePhoto) {
       setDamagePhotos((prev) => prev.filter((_, i) => i !== index));
     } else {
@@ -218,6 +514,9 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !user) return;
+    if (scrollContainerRef.current) {
+      savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
+    }
 
     setScanningWaybill(true);
     setScanError(null);
@@ -294,7 +593,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || submittingRef.current) return;
     setError(null);
 
     if (parcelCount < 1) {
@@ -319,6 +618,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
 
     try {
@@ -351,64 +651,39 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
 
       if (!result.success) {
         setError(result.error || 'Failed to register consignment');
-        setLoading(false);
         return;
       }
 
+      clearPersistedDraft();
       setSuccessCode(result.consignment?.code || 'ALLOCATED');
       setRegisteredRecord(result.consignment || null);
       if (onSuccess) onSuccess();
     } catch (err: any) {
       setError(err.message || 'An unexpected error occurred during registration');
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };
 
   const handleResetAndNew = () => {
-    setSuccessCode(null);
-    setRegisteredRecord(null);
-    setSenderName('');
-    setSenderPhone('');
-    setReceiverName('');
-    setReceiverPhone('');
-    setFromCity('');
-    setToCity('');
-    setDriverName('');
-    setDriverPhone('');
-    setVehicleNumber('');
-    setDriverLookupStatus('idle');
-    setMatchedDriver(null);
-    setDriverLookupError(null);
-    setSaveDriverToFleet(true);
-    setParcelCount(1);
-    setDescription('');
-    setPhotos([]);
-    setIsDamaged(false);
-    setDamageNotes('');
-    setDamagePhotos([]);
-    setWaybillPaymentStatus('');
-    setWaybillPrice('');
-    setStorekeepingPaymentStatus('');
-    setStorekeepingPrice('');
-    setScanError(null);
-    setScanWarnings([]);
-    setUncertainFields([]);
+    clearPersistedDraft();
+    resetFormState();
   };
 
   const inputClass =
     'w-full px-3.5 py-2.5 min-h-[42px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-[#5C6F91] focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-2 focus:ring-[#2457D6]/20 transition-all';
 
   return (
-    <ModalPortal onClose={onClose}>
+    <ModalPortal closeOnEscape={false} onClose={handleIntentionalClose}>
       <div
         role="dialog"
         aria-modal="true"
-        className="fixed inset-0 z-[100] overflow-hidden bg-[#0B152A]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+        className="fixed inset-0 z-[100] overflow-hidden bg-[#0B152A]/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       >
-        <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden border border-[#C5D6F5] max-h-[90vh] flex flex-col animate-stoq-modal">
+        <div className="bg-white rounded-none sm:rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden border-0 sm:border border-[#C5D6F5] h-[100dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col">
         {/* Deep Navy Architectural Modal Header */}
-        <div className="bg-stoq-navy-mesh text-white px-6 py-5 flex items-center justify-between border-b border-white/10">
+        <div className="bg-stoq-navy-mesh text-white px-5 sm:px-6 py-4 sm:py-5 flex items-center justify-between border-b border-white/10 shrink-0">
           <div>
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#FF922E]" />
@@ -421,7 +696,8 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
             </h2>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleIntentionalClose}
             className="text-[#C5D6F5] hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
             aria-label="Close modal"
           >
@@ -430,7 +706,11 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto flex-1 overscroll-contain bg-white">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleModalScroll}
+          className="p-4 sm:p-6 overflow-y-auto overflow-x-hidden flex-1 min-h-0 overscroll-contain touch-pan-y bg-white"
+        >
           {successCode ? (
             <div className="text-center py-6 space-y-5 animate-stoq-fade">
               <div className="w-14 h-14 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto">
@@ -480,7 +760,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                 </button>
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleIntentionalClose}
                   className="px-4 h-10 bg-[#EEF4FF] hover:bg-[#DCE6FA] border border-[#C5D6F5] text-[#101C36] rounded-xl font-semibold text-xs sm:text-sm transition-colors cursor-pointer"
                 >
                   Done
@@ -517,7 +797,10 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                         Upload a photo of a handwritten or printed waybill to pre-fill fields for review before saving.
                       </p>
                     </div>
-                    <label
+                    <button
+                      type="button"
+                      disabled={scanningWaybill || !isOnline}
+                      onClick={() => triggerFilePicker(scanInputRef)}
                       className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] rounded-xl text-xs font-bold text-white transition-all shrink-0 cursor-pointer ${
                         scanningWaybill || !isOnline
                           ? 'bg-slate-400 cursor-not-allowed'
@@ -535,14 +818,15 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                           <span>Scan Waybill</span>
                         </>
                       )}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={scanningWaybill || !isOnline}
-                        onChange={handleScanWaybillUpload}
-                        className="hidden"
-                      />
-                    </label>
+                    </button>
+                    <input
+                      ref={scanInputRef}
+                      type="file"
+                      accept="image/*"
+                      disabled={scanningWaybill || !isOnline}
+                      onChange={handleScanWaybillUpload}
+                      className="hidden"
+                    />
                   </div>
 
                   {scanError && (
@@ -1157,30 +1441,62 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                 </div>
               </div>
 
-              {/* Gallery Photographs */}
+              {/* Gallery & Camera Photographs */}
               <div className="pt-5 border-t border-[#DCE6FA] space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-bold text-[#101C36] uppercase tracking-wider flex items-center gap-1.5">
                     <ImageIcon className="w-3.5 h-3.5 text-[#2457D6]" />
                     <span>Parcel Photographs</span>
                   </label>
-                  <label className="cursor-pointer bg-[#EEF4FF] border border-[#C5D6F5] text-[#101C36] hover:bg-[#DCE6FA] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors">
-                    <Upload className="w-3.5 h-3.5 text-[#2457D6]" />
-                    <span>Choose Photos</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={(e) => handlePhotoUpload(e, false)}
-                      className="hidden"
-                    />
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={photoProcessing}
+                      onClick={() => triggerFilePicker(parcelCameraInputRef)}
+                      className="cursor-pointer bg-[#EEF4FF] border border-[#C5D6F5] text-[#101C36] hover:bg-[#DCE6FA] px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#2457D6]" />
+                      <span>Take Photo</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={photoProcessing}
+                      onClick={() => triggerFilePicker(parcelGalleryInputRef)}
+                      className="cursor-pointer bg-[#EEF4FF] border border-[#C5D6F5] text-[#101C36] hover:bg-[#DCE6FA] px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#2457D6]" />
+                      <span>Choose Photos</span>
+                    </button>
+                  </div>
+                  <input
+                    ref={parcelCameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => handlePhotoUpload(e, false)}
+                    className="hidden"
+                  />
+                  <input
+                    ref={parcelGalleryInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => handlePhotoUpload(e, false)}
+                    className="hidden"
+                  />
                 </div>
+
+                {photoProcessing && (
+                  <p className="text-xs text-[#2457D6] font-medium flex items-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Optimizing and attaching photograph...</span>
+                  </p>
+                )}
 
                 {photos.length > 0 && (
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 pt-1">
                     {photos.map((photo, idx) => (
-                      <div key={idx} className="relative group rounded-xl overflow-hidden border border-[#C5D6F5] aspect-square bg-[#EEF4FF]">
+                      <div key={`parcel-photo-${idx}-${photo.slice(0, 32)}`} className="relative group rounded-xl overflow-hidden border border-[#C5D6F5] aspect-square bg-[#EEF4FF]">
                         <img src={photo} alt={`Parcel ${idx + 1}`} className="w-full h-full object-cover" />
                         <button
                           type="button"
@@ -1231,21 +1547,46 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       />
                     </div>
                     <div>
-                      <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs text-amber-900 font-semibold bg-amber-50 border border-amber-200 hover:bg-amber-100 px-3 py-1.5 rounded-xl transition-colors">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Add Damage Evidence Photos</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          onChange={(e) => handlePhotoUpload(e, true)}
-                          className="hidden"
-                        />
-                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={photoProcessing}
+                          onClick={() => triggerFilePicker(damageCameraInputRef)}
+                          className="cursor-pointer inline-flex items-center gap-1.5 text-xs text-amber-900 font-semibold bg-amber-50 border border-amber-200 hover:bg-amber-100 px-3 py-1.5 rounded-xl transition-colors disabled:opacity-50"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>Capture Damage Photo</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={photoProcessing}
+                          onClick={() => triggerFilePicker(damageGalleryInputRef)}
+                          className="cursor-pointer inline-flex items-center gap-1.5 text-xs text-amber-900 font-semibold bg-amber-50 border border-amber-200 hover:bg-amber-100 px-3 py-1.5 rounded-xl transition-colors disabled:opacity-50"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Add Damage Evidence Photos</span>
+                        </button>
+                      </div>
+                      <input
+                        ref={damageCameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => handlePhotoUpload(e, true)}
+                        className="hidden"
+                      />
+                      <input
+                        ref={damageGalleryInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={(e) => handlePhotoUpload(e, true)}
+                        className="hidden"
+                      />
                       {damagePhotos.length > 0 && (
                         <div className="grid grid-cols-4 gap-2 mt-2">
                           {damagePhotos.map((p, idx) => (
-                            <div key={idx} className="relative rounded-xl overflow-hidden border border-amber-300 aspect-square">
+                            <div key={`damage-photo-${idx}-${p.slice(0, 32)}`} className="relative rounded-xl overflow-hidden border border-amber-300 aspect-square">
                               <img src={p} alt="Damage" className="w-full h-full object-cover" />
                               <button
                                 type="button"
@@ -1267,14 +1608,14 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
               <div className="flex items-center justify-end gap-2.5 pt-5 border-t border-[#DCE6FA]">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleIntentionalClose}
                   className="px-4 h-[42px] rounded-xl bg-[#EEF4FF] hover:bg-[#DCE6FA] border border-[#C5D6F5] text-[#101C36] font-semibold text-sm transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || photoProcessing}
                   className="px-5 h-[42px] rounded-xl bg-gradient-to-r from-[#2457D6] to-[#1D46B8] hover:from-[#1D46B8] hover:to-[#101C36] text-white font-semibold text-sm transition-all disabled:opacity-50 cursor-pointer shadow-xs"
                 >
                   {loading ? 'Registering...' : 'Register Consignment'}

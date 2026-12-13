@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { Consignment, Company, Branch } from '../types';
 import {
   ArrowRight,
@@ -9,17 +9,48 @@ import {
   Share2,
   Building2,
   Camera,
+  Image as ImageIcon,
   AlertCircle,
   X,
+  Loader2,
 } from 'lucide-react';
 import { Footer } from './Footer';
 import { compressImageFile } from '../utils/imageUtils';
+import {
+  PORTAL_DRAFT_FIELDS_KEY,
+  PORTAL_DRAFT_MEDIA_KEY,
+  PORTAL_MODAL_OPEN_KEY,
+  clearDraftMedia,
+  loadDraftMedia,
+  readSessionJson,
+  removeSessionKey,
+  saveDraftMedia,
+  setNativeSwipeRefreshLocked,
+  writeSessionJson,
+} from '../utils/formDraftStorage';
 
 interface CustomerWaybillPortalProps {
   initialCompanyCode?: string;
   onClose?: () => void;
   onRegisterCompany?: () => void;
   isStandalone?: boolean;
+}
+
+interface PortalDraftFields {
+  companyCode: string;
+  fromCity: string;
+  toCity: string;
+  parcelCount: string;
+  description: string;
+  senderName: string;
+  senderPhone: string;
+  receiverName: string;
+  receiverPhone: string;
+  scrollTop: number;
+}
+
+interface PortalDraftMedia {
+  photoBase64: string | null;
 }
 
 const COMMON_HUBS = [
@@ -46,6 +77,9 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
   onRegisterCompany,
   isStandalone = false,
 }) => {
+  const initialDraft = readSessionJson<Partial<PortalDraftFields>>(PORTAL_DRAFT_FIELDS_KEY);
+  const hadDraftCompanyCodeRef = useRef<boolean>(Boolean(initialDraft?.companyCode?.trim()));
+
   useEffect(() => {
     if (isStandalone) {
       const prevTitle = document.title;
@@ -78,27 +112,99 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
     }
   }, [isStandalone]);
 
-  const [companyCode, setCompanyCode] = useState(initialCompanyCode || '');
+  const [companyCode, setCompanyCode] = useState(
+    () => initialDraft?.companyCode ?? (initialCompanyCode || '')
+  );
   const [company, setCompany] = useState<Company | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loadingCompany, setLoadingCompany] = useState(false);
   const [companyVerified, setCompanyVerified] = useState(false);
   const [companyLookupError, setCompanyLookupError] = useState<string | null>(null);
 
-  const [fromCity, setFromCity] = useState('Aba');
-  const [toCity, setToCity] = useState('Lagos');
-  const [parcelCount, setParcelCount] = useState<string>('');
-  const [description, setDescription] = useState('');
-  const [senderName, setSenderName] = useState('');
-  const [senderPhone, setSenderPhone] = useState('');
-  const [receiverName, setReceiverName] = useState('');
-  const [receiverPhone, setReceiverPhone] = useState('');
+  const [fromCity, setFromCity] = useState(() => initialDraft?.fromCity ?? 'Aba');
+  const [toCity, setToCity] = useState(() => initialDraft?.toCity ?? 'Lagos');
+  const [parcelCount, setParcelCount] = useState<string>(() => initialDraft?.parcelCount ?? '');
+  const [description, setDescription] = useState(() => initialDraft?.description ?? '');
+  const [senderName, setSenderName] = useState(() => initialDraft?.senderName ?? '');
+  const [senderPhone, setSenderPhone] = useState(() => initialDraft?.senderPhone ?? '');
+  const [receiverName, setReceiverName] = useState(() => initialDraft?.receiverName ?? '');
+  const [receiverPhone, setReceiverPhone] = useState(() => initialDraft?.receiverPhone ?? '');
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submittedWaybill, setSubmittedWaybill] = useState<Consignment | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const savedScrollTopRef = useRef<number>(
+    typeof initialDraft?.scrollTop === 'number' ? initialDraft.scrollTop : 0
+  );
+  const pendingScrollRestoreRef = useRef<boolean>(false);
+  const mediaHydratedRef = useRef<boolean>(false);
+  const submittingRef = useRef<boolean>(false);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+
+  const readCurrentScrollTop = useCallback((): number => {
+    if (isStandalone) {
+      return typeof window !== 'undefined' ? window.scrollY || document.documentElement.scrollTop || 0 : 0;
+    }
+    return rootRef.current?.parentElement?.scrollTop ?? savedScrollTopRef.current;
+  }, [isStandalone]);
+
+  const applyScrollTop = useCallback(
+    (top: number) => {
+      if (typeof window === 'undefined') return;
+      if (isStandalone) {
+        window.scrollTo(0, top);
+      } else if (rootRef.current?.parentElement) {
+        rootRef.current.parentElement.scrollTop = top;
+      }
+    },
+    [isStandalone]
+  );
+
+  const persistFieldsNow = useCallback(
+    (scrollOverride?: number) => {
+      if (submittedWaybill) return;
+      const scrollTop =
+        typeof scrollOverride === 'number' ? scrollOverride : readCurrentScrollTop();
+      savedScrollTopRef.current = scrollTop;
+      const snapshot: PortalDraftFields = {
+        companyCode,
+        fromCity,
+        toCity,
+        parcelCount,
+        description,
+        senderName,
+        senderPhone,
+        receiverName,
+        receiverPhone,
+        scrollTop,
+      };
+      writeSessionJson(PORTAL_DRAFT_FIELDS_KEY, snapshot);
+    },
+    [
+      submittedWaybill,
+      readCurrentScrollTop,
+      companyCode,
+      fromCity,
+      toCity,
+      parcelCount,
+      description,
+      senderName,
+      senderPhone,
+      receiverName,
+      receiverPhone,
+    ]
+  );
+
+  const clearPersistedDraft = useCallback(() => {
+    removeSessionKey(PORTAL_DRAFT_FIELDS_KEY);
+    void clearDraftMedia(PORTAL_DRAFT_MEDIA_KEY);
+  }, []);
 
   const fetchCompanyDetails = async (code: string): Promise<Company | null> => {
     const clean = (code || '').trim().toUpperCase();
@@ -136,7 +242,7 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
         setCompanyLookupError(data?.error || `No registered transport company found with code '${clean}'.`);
       }
       return null;
-    } catch (e) {
+    } catch {
       setCompany(null);
       setBranches([]);
       setCompanyVerified(false);
@@ -148,15 +254,124 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
   };
 
   useEffect(() => {
-    if (initialCompanyCode) {
-      const clean = initialCompanyCode.trim().toUpperCase();
-      setCompanyCode(clean);
-      fetchCompanyDetails(clean);
+    const cleanInitial = initialCompanyCode.trim().toUpperCase();
+    if (cleanInitial && !hadDraftCompanyCodeRef.current) {
+      setCompanyCode(cleanInitial);
+      void fetchCompanyDetails(cleanInitial);
+    } else if (companyCode.trim()) {
+      void fetchCompanyDetails(companyCode);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCompanyCode]);
+
+  // Hydrate persisted photo from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    loadDraftMedia<PortalDraftMedia>(PORTAL_DRAFT_MEDIA_KEY).then((media) => {
+      if (cancelled) return;
+      if (media?.photoBase64) {
+        setPhotoBase64((prev) => prev ?? media.photoBase64);
+      }
+      mediaHydratedRef.current = true;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Restore scroll position after interrupted mobile browser / camera return
+  useEffect(() => {
+    if (savedScrollTopRef.current > 0) {
+      const targetTop = savedScrollTopRef.current;
+      requestAnimationFrame(() => applyScrollTop(targetTop));
+    }
+  }, [applyScrollTop]);
+
+  // Persist scalar fields continuously while form is active
+  useEffect(() => {
+    persistFieldsNow();
+  }, [persistFieldsNow]);
+
+  // Persist photo asynchronously in IndexedDB
+  useEffect(() => {
+    if (submittedWaybill || !mediaHydratedRef.current) return;
+    void saveDraftMedia<PortalDraftMedia>(PORTAL_DRAFT_MEDIA_KEY, { photoBase64 });
+  }, [submittedWaybill, photoBase64]);
+
+  // Track scroll position so returning from camera/gallery never jumps
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (isStandalone) {
+      const onScroll = () => {
+        savedScrollTopRef.current = window.scrollY || 0;
+      };
+      window.addEventListener('scroll', onScroll, { passive: true });
+      return () => window.removeEventListener('scroll', onScroll);
+    }
+    const parent = rootRef.current?.parentElement;
+    if (!parent) return;
+    const onScroll = () => {
+      savedScrollTopRef.current = parent.scrollTop;
+    };
+    parent.addEventListener('scroll', onScroll, { passive: true });
+    return () => parent.removeEventListener('scroll', onScroll);
+  }, [isStandalone]);
+
+  // Lock native Android SwipeRefreshLayout when standalone portal has unsaved input
+  useEffect(() => {
+    if (!isStandalone) return;
+    const hasUnsavedInput =
+      !submittedWaybill &&
+      Boolean(
+        description.trim() ||
+          parcelCount.trim() ||
+          senderName.trim() ||
+          senderPhone.trim() ||
+          receiverName.trim() ||
+          receiverPhone.trim() ||
+          photoBase64 ||
+          (companyCode.trim() && companyCode.trim().toUpperCase() !== initialCompanyCode.trim().toUpperCase())
+      );
+    setNativeSwipeRefreshLocked(hasUnsavedInput);
+    return () => {
+      if (hasUnsavedInput) {
+        setNativeSwipeRefreshLocked(false);
+      }
+    };
+  }, [
+    isStandalone,
+    submittedWaybill,
+    description,
+    parcelCount,
+    senderName,
+    senderPhone,
+    receiverName,
+    receiverPhone,
+    photoBase64,
+    companyCode,
+    initialCompanyCode,
+  ]);
+
+  useLayoutEffect(() => {
+    if (pendingScrollRestoreRef.current) {
+      applyScrollTop(savedScrollTopRef.current);
+      pendingScrollRestoreRef.current = false;
+    }
+  }, [photoBase64, photoProcessing, applyScrollTop]);
+
+  const triggerFilePicker = (inputRef: React.RefObject<HTMLInputElement | null>) => {
+    const el = inputRef.current;
+    if (!el) return;
+    const top = readCurrentScrollTop();
+    savedScrollTopRef.current = top;
+    persistFieldsNow(top);
+    el.value = '';
+    el.click();
+  };
 
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     if (file.size > 15 * 1024 * 1024) {
@@ -164,15 +379,24 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
       return;
     }
 
-    const compressed = await compressImageFile(file, 1000, 0.72);
-    if (compressed) {
-      setPhotoBase64(compressed);
+    savedScrollTopRef.current = readCurrentScrollTop();
+    setPhotoProcessing(true);
+    try {
+      const compressed = await compressImageFile(file, 1000, 0.72);
+      if (compressed) {
+        pendingScrollRestoreRef.current = true;
+        setPhotoBase64(compressed);
+        void saveDraftMedia<PortalDraftMedia>(PORTAL_DRAFT_MEDIA_KEY, { photoBase64: compressed });
+      }
+    } finally {
+      pendingScrollRestoreRef.current = true;
+      setPhotoProcessing(false);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || submittingRef.current) return;
     setError(null);
 
     const cleanCode = companyCode.trim().toUpperCase();
@@ -206,6 +430,7 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
 
     try {
@@ -230,11 +455,13 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
       if (!res.ok || !data.success) {
         setError(data.error || 'Failed to generate waybill pre-registration.');
       } else {
+        clearPersistedDraft();
         setSubmittedWaybill(data.consignment);
       }
     } catch (err: any) {
       setError(err.message || 'Network error while booking waybill.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -254,14 +481,37 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
     : '#';
 
   const handleReset = () => {
+    clearPersistedDraft();
     setSubmittedWaybill(null);
     setDescription('');
     setParcelCount('');
+    setSenderName('');
+    setSenderPhone('');
+    setReceiverName('');
+    setReceiverPhone('');
     setPhotoBase64(null);
+    savedScrollTopRef.current = 0;
+  };
+
+  const handleIntentionalClose = () => {
+    clearPersistedDraft();
+    removeSessionKey(PORTAL_MODAL_OPEN_KEY);
+    setNativeSwipeRefreshLocked(false);
+    onClose?.();
+  };
+
+  const handleIntentionalRegisterCompany = () => {
+    clearPersistedDraft();
+    removeSessionKey(PORTAL_MODAL_OPEN_KEY);
+    setNativeSwipeRefreshLocked(false);
+    onRegisterCompany?.();
   };
 
   return (
-    <div className={`w-full ${isStandalone ? 'min-h-screen bg-[#EEF4FF] bg-stoq-dots flex flex-col justify-between' : ''}`}>
+    <div
+      ref={rootRef}
+      className={`w-full ${isStandalone ? 'min-h-screen bg-[#EEF4FF] bg-stoq-dots flex flex-col justify-between' : ''}`}
+    >
       {isStandalone && (
         <header className="bg-white/95 backdrop-blur-md border-b border-[#DCE6FA] sticky top-0 z-30">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -283,7 +533,7 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
             {onClose && (
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleIntentionalClose}
                 className="text-xs font-semibold text-[#101C36] hover:bg-[#DCE6FA] px-3.5 py-2 border border-[#C5D6F5] rounded-xl bg-[#EEF4FF] transition-colors cursor-pointer"
               >
                 Staff Sign In
@@ -329,7 +579,7 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
               {onClose && !isStandalone && (
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleIntentionalClose}
                   className="p-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
                   aria-label="Close portal"
                 >
@@ -547,7 +797,7 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
                     {onRegisterCompany && (
                       <button
                         type="button"
-                        onClick={onRegisterCompany}
+                        onClick={handleIntentionalRegisterCompany}
                         className="text-xs font-semibold text-[#2457D6] hover:underline shrink-0 cursor-pointer"
                       >
                         Register Company &rarr;
@@ -669,18 +919,44 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
                   <label className="block text-xs font-semibold text-[#101C36] mb-1.5">
                     Parcel Photograph (Optional)
                   </label>
-                  <div className="flex items-center gap-3">
-                    <label className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#EEF4FF] border border-[#C5D6F5] hover:bg-[#DCE6FA] rounded-xl text-xs font-semibold text-[#101C36] cursor-pointer transition-colors">
-                      <Camera className="w-4 h-4 text-[#2457D6]" />
-                      <span>{photoBase64 ? 'Change Photograph' : 'Upload Parcel Photo'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={handlePhotoSelect}
-                        className="hidden"
-                      />
-                    </label>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={photoProcessing}
+                      onClick={() => triggerFilePicker(cameraInputRef)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-[#EEF4FF] border border-[#C5D6F5] hover:bg-[#DCE6FA] rounded-xl text-xs font-semibold text-[#101C36] cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      {photoProcessing ? (
+                        <Loader2 className="w-4 h-4 text-[#2457D6] animate-spin" />
+                      ) : (
+                        <Camera className="w-4 h-4 text-[#2457D6]" />
+                      )}
+                      <span>{photoProcessing ? 'Processing...' : 'Take Photo'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={photoProcessing}
+                      onClick={() => triggerFilePicker(galleryInputRef)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] bg-white border border-[#C5D6F5] hover:bg-[#EEF4FF] rounded-xl text-xs font-semibold text-[#101C36] cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      <ImageIcon className="w-4 h-4 text-[#2457D6]" />
+                      <span>{photoBase64 ? 'Change Photo' : 'Choose Photo'}</span>
+                    </button>
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handlePhotoSelect}
+                      className="hidden"
+                    />
+                    <input
+                      ref={galleryInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoSelect}
+                      className="hidden"
+                    />
                     {photoBase64 && (
                       <div className="flex items-center gap-2">
                         <img
@@ -690,7 +966,11 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
                         />
                         <button
                           type="button"
-                          onClick={() => setPhotoBase64(null)}
+                          onClick={() => {
+                            savedScrollTopRef.current = readCurrentScrollTop();
+                            pendingScrollRestoreRef.current = true;
+                            setPhotoBase64(null);
+                          }}
                           className="text-xs text-rose-700 hover:underline font-medium cursor-pointer"
                         >
                           Remove
