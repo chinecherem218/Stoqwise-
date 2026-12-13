@@ -17,6 +17,8 @@ import { isValidConsignmentCode } from './server/codeGenerator.ts';
 import { smsEngine } from './server/smsEngine.ts';
 import { gatewayEngine } from './server/gatewayEngine.ts';
 import { registerGatewayRoutes } from './server/gatewayRoutes.ts';
+import { resolveNigerianDestination } from './server/nigeriaGeography.ts';
+import { rankConsignmentMatches, ExtractedWaybillQuery } from './server/waybillMatcher.ts';
 import { User, UserRole, UserPermissions, Branch, CompanySubscriptionInfo, SmsEventType, SmsSenderApprovalStatus, CURRENT_POLICY_VERSIONS } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1512,8 +1514,129 @@ app.get('/api/reports/daily-summary', requireAuth, async (req: Request, res: Res
 });
 
 // ==========================================
-// AI WAYBILL SCANNER (GEMINI VISION)
+// AI WAYBILL SCANNER (GEMINI VISION & LENS OCR MATCHING)
 // ==========================================
+
+const geminiClientCache = new Map<string, GoogleGenAI>();
+
+function createGeminiClient(apiKey: string): GoogleGenAI {
+  const existing = geminiClientCache.get(apiKey);
+  if (existing) return existing;
+  const client = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+  if (geminiClientCache.size >= 8) {
+    const firstKey = geminiClientCache.keys().next().value;
+    if (firstKey) geminiClientCache.delete(firstKey);
+  }
+  geminiClientCache.set(apiKey, client);
+  return client;
+}
+
+const LENS_COMPANY_META_TTL_MS = 10_000;
+const lensCompanyMetaCache = new Map<
+  string,
+  { company: NonNullable<Awaited<ReturnType<typeof stoqwiseDb.getCompany>>>; branches: Branch[]; expiresAt: number }
+>();
+
+async function getCompanyMetaForLens(companyId: string) {
+  const now = Date.now();
+  const cached = lensCompanyMetaCache.get(companyId);
+  if (cached && cached.expiresAt > now) {
+    return { company: cached.company, branches: cached.branches, fromCache: true };
+  }
+  const [company, branches] = await Promise.all([
+    stoqwiseDb.getCompany(companyId),
+    stoqwiseDb.getBranches(companyId),
+  ]);
+  if (company) {
+    if (lensCompanyMetaCache.size >= 250) {
+      const oldest = lensCompanyMetaCache.keys().next().value;
+      if (oldest) lensCompanyMetaCache.delete(oldest);
+    }
+    lensCompanyMetaCache.set(companyId, {
+      company,
+      branches,
+      expiresAt: now + LENS_COMPANY_META_TTL_MS,
+    });
+  }
+  return { company, branches, fromCache: false };
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function extractImageInlinePart(rawInput: string, fallbackMime = 'image/jpeg'): { mimeType: string; data: string } | null {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return null;
+  let mimeType = String(fallbackMime || 'image/jpeg').trim();
+  let base64Data = raw;
+  const dataUrlMatch = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (dataUrlMatch) {
+    mimeType = dataUrlMatch[1];
+    base64Data = dataUrlMatch[2];
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(mimeType)) {
+    return null;
+  }
+  return { mimeType, data: base64Data };
+}
+
+function classifyGeminiError(err: unknown, fallbackMessage: string): { status: number; error: string; retryable: boolean } {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  if (/API_KEY_INVALID|PERMISSION_DENIED|403|401/i.test(msg)) {
+    return {
+      status: 502,
+      error: 'AI scanner authentication failed. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      retryable: false,
+    };
+  }
+  if (/RESOURCE_EXHAUSTED|429/i.test(msg)) {
+    return {
+      status: 429,
+      error: 'AI waybill recognition is temporarily busy due to rate limits. Please retry in a moment or edit fields manually.',
+      retryable: false,
+    };
+  }
+  if (/timed out|timeout/i.test(msg)) {
+    return {
+      status: 504,
+      error: 'AI recognition took longer than expected. Please retry or edit fields manually.',
+      retryable: true,
+    };
+  }
+  return {
+    status: 500,
+    error: msg || fallbackMessage,
+    retryable: true,
+  };
+}
+
+function mapGeminiErrorResponse(res: Response, err: unknown, fallbackMessage: string) {
+  const info = classifyGeminiError(err, fallbackMessage);
+  if (info.status === 502 || info.status === 429 || info.status === 504) {
+    return res.status(info.status).json({ error: info.error });
+  }
+  return handleRouteError(res, err, fallbackMessage);
+}
 
 app.post('/api/ai/scan-waybill', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
   try {
@@ -1535,81 +1658,79 @@ app.post('/api/ai/scan-waybill', requireAuth, requireActiveSubscription, async (
       });
     }
 
-    const rawImage = String(req.body?.imageBase64 || '').trim();
+    const rawImage = String(req.body?.imageDataUrl || req.body?.imageBase64 || '').trim();
     if (!rawImage) {
       return res.status(400).json({ error: 'Waybill photograph is required for scanning.' });
     }
 
-    let mimeType = String(req.body?.mimeType || 'image/jpeg').trim();
-    let base64Data = rawImage;
-    const dataUrlMatch = rawImage.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-    if (dataUrlMatch) {
-      mimeType = dataUrlMatch[1];
-      base64Data = dataUrlMatch[2];
-    }
-
-    if (!['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(mimeType)) {
+    const imagePart = extractImageInlinePart(rawImage, req.body?.mimeType);
+    if (!imagePart) {
       return res.status(400).json({ error: 'Unsupported image format. Please use JPEG, PNG, or WEBP.' });
     }
 
-    const ai = new GoogleGenAI({ apiKey });
-    const prompt = `You are a strict OCR extraction assistant for Nigerian commercial transport parcel waybills and dispatch books.
-Inspect the attached waybill photograph and transcribe ONLY the fields that are explicitly written and reasonably readable on the paper/label.
+    const ai = createGeminiClient(apiKey);
+    const prompt = `Transcribe ONLY explicitly written, readable Nigerian parcel waybill fields.
+Rules:
+1. Never invent missing/unreadable fields. Use "" for unreadable text and null for unreadable parcelCount.
+2. Put blurry/ambiguous field keys in "uncertainFields" and brief reason in "warnings".`;
 
-STRICT ACCURACY RULES:
-1. NEVER invent, guess, extrapolate, or compose any field that is missing, blank, cropped out, or unreadable.
-2. NEVER invent a parcel description! If the goods/contents description is blank or too blurry to read with confidence, return "" (empty string) for "description".
-3. Do NOT guess phone numbers. If digits in senderPhone or receiverPhone are blurry, ambiguous, or incomplete, transcribe only readable digits or "" and list "senderPhone" or "receiverPhone" inside "uncertainFields" with a clear warning.
-4. For any field where handwriting is faint, smudged, partially obscured, or ambiguous, include that exact field key in "uncertainFields" and explain briefly in "warnings".
-5. Return "parcelCount" as null if no parcel quantity/number of bags/cartons is written on the waybill.`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: [
-        {
-          inlineData: {
-            mimeType,
-            data: base64Data,
-          },
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        senderName: { type: Type.STRING, nullable: true },
+        senderPhone: { type: Type.STRING, nullable: true },
+        receiverName: { type: Type.STRING, nullable: true },
+        receiverPhone: { type: Type.STRING, nullable: true },
+        fromCity: { type: Type.STRING, nullable: true },
+        toCity: { type: Type.STRING, nullable: true },
+        parcelCount: { type: Type.INTEGER, nullable: true },
+        description: { type: Type.STRING, nullable: true },
+        uncertainFields: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
         },
-        { text: prompt },
-      ],
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            senderName: { type: Type.STRING, nullable: true },
-            senderPhone: { type: Type.STRING, nullable: true },
-            receiverName: { type: Type.STRING, nullable: true },
-            receiverPhone: { type: Type.STRING, nullable: true },
-            fromCity: { type: Type.STRING, nullable: true },
-            toCity: { type: Type.STRING, nullable: true },
-            parcelCount: { type: Type.INTEGER, nullable: true },
-            description: { type: Type.STRING, nullable: true },
-            uncertainFields: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            warnings: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-          },
-          required: ['uncertainFields', 'warnings'],
+        warnings: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
         },
       },
-    });
+      required: ['uncertainFields', 'warnings'],
+    };
 
-    const rawText = (response.text || '{}').trim();
-    let parsed: any = {};
+    const callScanModel = (model: string, thinkingLevel: ThinkingLevel) =>
+      withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: {
+            parts: [{ inlineData: imagePart }, { text: prompt }],
+          },
+          config: {
+            thinkingConfig: { thinkingLevel },
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        }),
+        12000,
+        'Waybill scan timed out.'
+      );
+
+    let parsed: any = null;
     try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      return res.status(502).json({
-        error: 'Could not read structured waybill text from that photograph. Please try a clearer photo or enter fields manually.',
-      });
+      const response = await callScanModel('gemini-3.5-flash-lite', ThinkingLevel.MINIMAL);
+      parsed = JSON.parse((response.text || '{}').trim());
+    } catch (primaryErr) {
+      const info = classifyGeminiError(primaryErr, 'Primary scan failed');
+      if (!info.retryable) {
+        throw primaryErr;
+      }
+      const fallbackRes = await callScanModel('gemini-4-hydrogen', ThinkingLevel.LOW);
+      try {
+        parsed = JSON.parse((fallbackRes.text || '{}').trim());
+      } catch {
+        return res.status(502).json({
+          error: 'Could not read structured waybill text from that photograph. Please try a clearer photo or enter fields manually.',
+        });
+      }
     }
 
     const cleanStr = (val: unknown) => (typeof val === 'string' ? val.trim() : '');
@@ -1644,15 +1765,17 @@ STRICT ACCURACY RULES:
       ? parsed.warnings.map((w: unknown) => String(w || '').trim()).filter(Boolean)
       : [];
 
-    await stoqwiseDb.createAuditLog({
-      companyId: user.companyId,
-      userId: user.id,
-      userName: user.fullName,
-      action: 'AI_WAYBILL_SCANNED',
-      entityType: 'CONSIGNMENT',
-      entityId: user.companyId,
-      details: `Scanned waybill image (${uncertainFields.length} uncertain field(s))`,
-    });
+    void stoqwiseDb
+      .createAuditLog({
+        companyId: user.companyId,
+        userId: user.id,
+        userName: user.fullName,
+        action: 'AI_WAYBILL_SCANNED',
+        entityType: 'CONSIGNMENT',
+        entityId: user.companyId,
+        details: `Scanned waybill image (${uncertainFields.length} uncertain field(s))`,
+      })
+      .catch(() => {});
 
     return res.json({
       success: true,
@@ -1661,7 +1784,403 @@ STRICT ACCURACY RULES:
       warnings,
     });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to scan waybill photograph.');
+    return mapGeminiErrorResponse(res, err, 'Failed to scan waybill photograph.');
+  }
+});
+
+class LensHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+type LensStreamEvent =
+  | {
+      type: 'extracted';
+      analysisMode: 'vision' | 'ocr_text';
+      extracted: ExtractedWaybillQuery & { otherDetails: string };
+      uncertainFields: string[];
+      warnings: string[];
+      timings: { companyMs: number; aiMs: number };
+    }
+  | {
+      type: 'matches';
+      matchResult: ReturnType<typeof rankConsignmentMatches>;
+      timings: {
+        companyMs: number;
+        aiMs: number;
+        dbFetchMs: number;
+        matchMs: number;
+        totalMs: number;
+      };
+    };
+
+const LENS_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    customerName: { type: Type.STRING, nullable: true },
+    senderName: { type: Type.STRING, nullable: true },
+    destinationTown: { type: Type.STRING, nullable: true },
+    destinationState: { type: Type.STRING, nullable: true },
+    parcelDescription: { type: Type.STRING, nullable: true },
+    phoneNumber: { type: Type.STRING, nullable: true },
+    quantity: { type: Type.INTEGER, nullable: true },
+    waybillRefText: { type: Type.STRING, nullable: true },
+    otherDetails: { type: Type.STRING, nullable: true },
+    transcribedText: { type: Type.STRING, nullable: true },
+    uncertainFields: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+    warnings: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+  },
+  required: ['uncertainFields', 'warnings'],
+};
+
+async function runLensPipeline(
+  user: User,
+  body: any,
+  onEvent?: (event: LensStreamEvent) => void
+) {
+  const totalStart = Date.now();
+
+  const ocrText = String(body?.ocrText || '').trim().slice(0, 6000);
+  const rawImage = String(body?.imageDataUrl || body?.imageBase64 || '').trim();
+  const imagePart = rawImage ? extractImageInlinePart(rawImage, body?.mimeType) : null;
+
+  if (!ocrText && !imagePart) {
+    throw new LensHttpError(400, 'Either extracted waybill text or a captured waybill photograph is required.');
+  }
+  if (rawImage && !imagePart) {
+    throw new LensHttpError(400, 'Unsupported image format. Please use JPEG, PNG, or WEBP.');
+  }
+
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    throw new LensHttpError(
+      503,
+      'AI waybill recognition is not configured on this server (missing GEMINI_API_KEY). You can still search parcels manually below.'
+    );
+  }
+
+  const companyStart = Date.now();
+  const { company, branches: companyBranches } = await getCompanyMetaForLens(user.companyId);
+  const companyMs = Date.now() - companyStart;
+
+  if (!company) {
+    throw new LensHttpError(404, 'Company account not found.');
+  }
+  if (company.aiScannerEnabled === false) {
+    throw new LensHttpError(
+      403,
+      'AI Waybill Scanner is currently disabled for your company. Contact STOQWISE support to enable it.'
+    );
+  }
+
+  // Enforce company & branch authorization strictly, and fetch lightweight matching columns IN PARALLEL with Gemini AI
+  const effectiveBranch =
+    !user.permissions.canAccessAllBranches && user.branchId ? user.branchId : undefined;
+
+  const dbFetchStart = Date.now();
+  const consignmentsPromise = stoqwiseDb
+    .getConsignmentsForMatching(user.companyId, { branchId: effectiveBranch, limit: 1200 })
+    .then((rows) => ({ rows, dbFetchMs: Date.now() - dbFetchStart }));
+
+  const ai = createGeminiClient(apiKey);
+  const compactPrompt = `Extract Nigerian waybill fields (no barcodes/QR).
+Distinguish people's names from Nigerian towns and 36 states + FCT Abuja (e.g. "John Okafor, Aba, Abia State" => customerName: "John Okafor", destinationTown: "Aba", destinationState: "Abia").
+Never assume a state capital unless written; ignore mottoes/slogans/thank-you notes (leave them out of otherDetails too); return "" or null if missing/unreadable; put ambiguous keys in uncertainFields.${
+    ocrText ? `\n\nOCR TEXT:\n${ocrText}` : ''
+  }`;
+
+  const parts: Array<{ inlineData: { mimeType: string; data: string } } | { text: string }> = [];
+  if (imagePart) {
+    parts.push({ inlineData: imagePart });
+  }
+  parts.push({ text: compactPrompt });
+
+  const callLensModel = (model: string, thinkingLevel: ThinkingLevel, timeoutMs = 8000) =>
+    withTimeout(
+      ai.models.generateContent({
+        model,
+        contents: { parts },
+        config: {
+          thinkingConfig: { thinkingLevel },
+          responseMimeType: 'application/json',
+          responseSchema: LENS_RESPONSE_SCHEMA,
+        },
+      }),
+      timeoutMs,
+      'AI waybill recognition timed out.'
+    );
+
+  const aiStart = Date.now();
+  let parsed: any = null;
+  try {
+    const response = await callLensModel('gemini-3.5-flash-lite', ThinkingLevel.MINIMAL, 6000);
+    parsed = JSON.parse((response.text || '{}').trim());
+    // Accuracy safety net: if vision scan yielded zero fields from an image, confirm once with Hydrogen
+    const hasAnyCoreField =
+      Boolean(String(parsed?.customerName || '').trim()) ||
+      Boolean(String(parsed?.destinationTown || '').trim()) ||
+      Boolean(String(parsed?.destinationState || '').trim()) ||
+      Boolean(String(parsed?.parcelDescription || '').trim()) ||
+      Boolean(String(parsed?.phoneNumber || '').trim()) ||
+      Boolean(String(parsed?.waybillRefText || '').trim());
+    if (imagePart && !hasAnyCoreField) {
+      const fallbackRes = await callLensModel('gemini-4-hydrogen', ThinkingLevel.LOW, 10000);
+      const fallbackParsed = JSON.parse((fallbackRes.text || '{}').trim());
+      if (fallbackParsed && typeof fallbackParsed === 'object') {
+        parsed = fallbackParsed;
+      }
+    }
+  } catch (primaryErr) {
+    const info = classifyGeminiError(primaryErr, 'Primary recognition failed');
+    if (!info.retryable) {
+      // Avoid unhandled rejection warning on parallel DB promise
+      void consignmentsPromise.catch(() => {});
+      throw new LensHttpError(info.status, info.error);
+    }
+    try {
+      const fallbackRes = await callLensModel('gemini-4-hydrogen', ThinkingLevel.LOW, 10000);
+      parsed = JSON.parse((fallbackRes.text || '{}').trim());
+    } catch (fallbackErr) {
+      void consignmentsPromise.catch(() => {});
+      const fbInfo = classifyGeminiError(
+        fallbackErr,
+        'Could not interpret structured waybill details from this capture. Please capture closer or enter fields manually.'
+      );
+      throw new LensHttpError(fbInfo.status === 500 ? 502 : fbInfo.status, fbInfo.error);
+    }
+  }
+  const aiMs = Date.now() - aiStart;
+
+  const cleanStr = (val: unknown) => (typeof val === 'string' ? val.trim() : '');
+  const resolvedDest = resolveNigerianDestination({
+    rawTown: cleanStr(parsed.destinationTown),
+    rawState: cleanStr(parsed.destinationState),
+    fallbackText: ocrText || cleanStr(parsed.transcribedText),
+  });
+
+  const extractedQuery: ExtractedWaybillQuery = {
+    customerName: cleanStr(parsed.customerName),
+    senderName: cleanStr(parsed.senderName),
+    destinationTown: resolvedDest.town,
+    destinationState: resolvedDest.state,
+    parcelDescription: cleanStr(parsed.parcelDescription),
+    phoneNumber: cleanStr(parsed.phoneNumber),
+    quantity:
+      typeof parsed.quantity === 'number' && Number.isFinite(parsed.quantity) && parsed.quantity >= 1
+        ? Math.floor(parsed.quantity)
+        : null,
+    waybillRefText: cleanStr(parsed.waybillRefText).toUpperCase(),
+    rawOcrText: cleanStr(parsed.transcribedText) || ocrText,
+  };
+
+  const allowedUncertain = new Set([
+    'customerName',
+    'senderName',
+    'destinationTown',
+    'destinationState',
+    'parcelDescription',
+    'phoneNumber',
+    'quantity',
+    'waybillRefText',
+  ]);
+  const uncertainFields: string[] = Array.isArray(parsed.uncertainFields)
+    ? Array.from(
+        new Set<string>(
+          parsed.uncertainFields
+            .map((v: unknown) => String(v))
+            .filter((k: string) => allowedUncertain.has(k))
+        )
+      )
+    : [];
+  const warnings: string[] = Array.isArray(parsed.warnings)
+    ? parsed.warnings.map((w: unknown) => String(w || '').trim()).filter(Boolean)
+    : [];
+
+  const analysisMode: 'vision' | 'ocr_text' = imagePart ? 'vision' : 'ocr_text';
+  const extractedOut = {
+    ...extractedQuery,
+    otherDetails: cleanStr(parsed.otherDetails),
+  };
+
+  onEvent?.({
+    type: 'extracted',
+    analysisMode,
+    extracted: extractedOut,
+    uncertainFields,
+    warnings,
+    timings: { companyMs, aiMs },
+  });
+
+  const { rows: companyConsignments, dbFetchMs } = await consignmentsPromise;
+  const matchStart = Date.now();
+  const matchResult = rankConsignmentMatches(extractedQuery, companyConsignments, companyBranches);
+
+  // Hydrate full consignment details (including photos) ONLY for matched candidate IDs
+  const matchedIds = matchResult.matches.map((m) => m.consignment.id);
+  if (matchedIds.length > 0) {
+    const hydrated = await stoqwiseDb.getConsignmentsByIds(user.companyId, matchedIds);
+    const hydratedMap = new Map(hydrated.map((c) => [c.id, c]));
+    matchResult.matches = matchResult.matches.map((m) => ({
+      ...m,
+      consignment: hydratedMap.get(m.consignment.id) || m.consignment,
+    }));
+  }
+  const matchMs = Date.now() - matchStart;
+  const totalMs = Date.now() - totalStart;
+
+  const timings = { companyMs, aiMs, dbFetchMs, matchMs, totalMs };
+
+  onEvent?.({
+    type: 'matches',
+    matchResult,
+    timings,
+  });
+
+  // Fire-and-forget audit log so DB write latency never delays the storekeeper
+  void stoqwiseDb
+    .createAuditLog({
+      companyId: user.companyId,
+      userId: user.id,
+      userName: user.fullName,
+      action: 'AI_WAYBILL_LENS_MATCH',
+      entityType: 'CONSIGNMENT',
+      entityId: matchResult.matches[0]?.consignment.id || user.companyId,
+      details: `Lens scan (${imagePart ? 'vision+ocr' : 'on-device-ocr'}): ${matchResult.matches.length} candidate(s) found (${totalMs}ms)`,
+    })
+    .catch(() => {});
+
+  return {
+    success: true,
+    analysisMode,
+    extracted: extractedOut,
+    uncertainFields,
+    warnings,
+    matchResult,
+    timings,
+  };
+}
+
+// Streaming NDJSON Lens Recognition Endpoint (progressive Stage 1 extracted -> Stage 2 DB matches)
+app.post('/api/ai/scan-waybill-lens-stream', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+  const user = (req as any).user as User;
+  let streamOpened = false;
+  let clientClosed = false;
+  req.on('close', () => {
+    clientClosed = true;
+  });
+
+  const writeNdjson = (payload: unknown) => {
+    if (clientClosed || res.writableEnded) return;
+    if (!streamOpened) {
+      streamOpened = true;
+      res.status(200);
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+    }
+    res.write(`${JSON.stringify(payload)}\n`);
+  };
+
+  try {
+    await runLensPipeline(user, req.body, (event) => {
+      writeNdjson(event);
+    });
+    if (!clientClosed && !res.writableEnded) {
+      res.end();
+    }
+  } catch (err) {
+    if (err instanceof LensHttpError) {
+      if (streamOpened) {
+        writeNdjson({ type: 'error', status: err.status, error: err.message });
+        return res.end();
+      }
+      return res.status(err.status).json({ error: err.message });
+    }
+    const info = classifyGeminiError(err, 'Failed to analyze waybill.');
+    if (streamOpened) {
+      writeNdjson({ type: 'error', status: info.status, error: info.error });
+      return res.end();
+    }
+    return mapGeminiErrorResponse(res, err, 'Failed to analyze waybill.');
+  }
+});
+
+// Backwards-compatible single-JSON Lens Recognition Endpoint
+app.post('/api/ai/scan-waybill-lens', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    const payload = await runLensPipeline(user, req.body);
+    return res.json(payload);
+  } catch (err) {
+    if (err instanceof LensHttpError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    return mapGeminiErrorResponse(res, err, 'Failed to analyze waybill.');
+  }
+});
+
+// Deterministic Manual Correction & Re-Match Endpoint (no AI call, strictly tenant/branch scoped)
+app.post('/api/ai/match-waybills', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    const body = req.body || {};
+    const cleanStr = (val: unknown) => (typeof val === 'string' ? val.trim().slice(0, 300) : '');
+
+    const resolvedDest = resolveNigerianDestination({
+      rawTown: cleanStr(body.destinationTown),
+      rawState: cleanStr(body.destinationState),
+    });
+
+    const query: ExtractedWaybillQuery = {
+      customerName: cleanStr(body.customerName),
+      senderName: cleanStr(body.senderName),
+      destinationTown: resolvedDest.town,
+      destinationState: resolvedDest.state,
+      parcelDescription: cleanStr(body.parcelDescription),
+      phoneNumber: cleanStr(body.phoneNumber),
+      quantity:
+        body.quantity !== undefined && body.quantity !== null && body.quantity !== '' && !isNaN(Number(body.quantity))
+          ? Math.max(1, Math.floor(Number(body.quantity)))
+          : null,
+      waybillRefText: cleanStr(body.waybillRefText).toUpperCase(),
+    };
+
+    const effectiveBranch =
+      !user.permissions.canAccessAllBranches && user.branchId ? user.branchId : undefined;
+
+    const [{ branches: companyBranches }, companyConsignments] = await Promise.all([
+      getCompanyMetaForLens(user.companyId),
+      stoqwiseDb.getConsignmentsForMatching(user.companyId, { branchId: effectiveBranch, limit: 1200 }),
+    ]);
+
+    const matchResult = rankConsignmentMatches(query, companyConsignments, companyBranches);
+    const matchedIds = matchResult.matches.map((m) => m.consignment.id);
+    if (matchedIds.length > 0) {
+      const hydrated = await stoqwiseDb.getConsignmentsByIds(user.companyId, matchedIds);
+      const hydratedMap = new Map(hydrated.map((c) => [c.id, c]));
+      matchResult.matches = matchResult.matches.map((m) => ({
+        ...m,
+        consignment: hydratedMap.get(m.consignment.id) || m.consignment,
+      }));
+    }
+
+    return res.json({
+      success: true,
+      extracted: query,
+      matchResult,
+    });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to match waybill details against parcel records.');
   }
 });
 
@@ -1740,6 +2259,7 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
 
           results.push({
             clientOpId,
+            success: Boolean(createRes.success),
             status: createRes.success ? 'synced' : 'failed',
             consignment: createRes.consignment,
             resolvedId: createRes.consignment?.id,
@@ -1758,6 +2278,7 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
 
           results.push({
             clientOpId,
+            success: Boolean(colRes.success),
             status: colRes.success ? 'synced' : 'failed',
             collection: colRes.collection,
             consignment: colRes.consignment,
@@ -1776,6 +2297,7 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
 
           results.push({
             clientOpId,
+            success: Boolean(dmgRes.success),
             status: dmgRes.success ? 'synced' : 'failed',
             report: dmgRes.report,
             consignment: dmgRes.consignment,
@@ -1793,6 +2315,7 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
 
           results.push({
             clientOpId,
+            success: Boolean(updRes.success),
             status: updRes.success ? 'synced' : 'failed',
             consignment: updRes.consignment,
             error: updRes.error,
@@ -1807,12 +2330,14 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
           );
           results.push({
             clientOpId,
+            success: Boolean(delRes.success),
             status: delRes.success ? 'synced' : 'failed',
             error: delRes.error,
           });
         } else {
           results.push({
             clientOpId,
+            success: false,
             status: 'failed',
             error: `Unsupported sync opType: ${opType}`,
           });
@@ -1820,6 +2345,7 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
       } catch (opErr: any) {
         results.push({
           clientOpId: op.clientOpId,
+          success: false,
           status: 'failed',
           error: opErr.message || 'Operation failed during sync',
         });

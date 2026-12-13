@@ -894,7 +894,12 @@ function mapVehicle(r: typeof vehicles.$inferSelect): Vehicle {
   };
 }
 
-function mapConsignment(r: typeof consignments.$inferSelect): Consignment {
+function mapConsignment(
+  r: Omit<typeof consignments.$inferSelect, 'photos' | 'damagePhotos'> & {
+    photos?: unknown;
+    damagePhotos?: unknown;
+  }
+): Consignment {
   return {
     id: r.id,
     companyId: r.companyId,
@@ -2320,6 +2325,90 @@ export const stoqwiseDb = {
       return rows.map(mapConsignment);
     } catch (err) {
       wrapDbError('getConsignments', err);
+    }
+  },
+
+  async getConsignmentsForMatching(
+    companyId: string,
+    options?: { branchId?: string; limit?: number }
+  ): Promise<Consignment[]> {
+    try {
+      await ensureLegacyDataMigrated();
+      const conditions = [eq(consignments.companyId, companyId)];
+      if (options?.branchId && options.branchId !== 'all') {
+        conditions.push(eq(consignments.branchId, options.branchId));
+      }
+      const rowLimit = Math.min(1500, Math.max(50, options?.limit ?? 1000));
+      const rows = await db
+        .select({
+          id: consignments.id,
+          companyId: consignments.companyId,
+          companyCode: consignments.companyCode,
+          code: consignments.code,
+          fromCity: consignments.fromCity,
+          toCity: consignments.toCity,
+          senderName: consignments.senderName,
+          senderPhone: consignments.senderPhone,
+          receiverName: consignments.receiverName,
+          receiverPhone: consignments.receiverPhone,
+          driverId: consignments.driverId,
+          driverName: consignments.driverName,
+          driverPhone: consignments.driverPhone,
+          vehicleId: consignments.vehicleId,
+          vehicleNumber: consignments.vehicleNumber,
+          branchId: consignments.branchId,
+          originBranchId: consignments.originBranchId,
+          destinationBranchId: consignments.destinationBranchId,
+          departmentId: consignments.departmentId,
+          registeredByUserId: consignments.registeredByUserId,
+          registeredByName: consignments.registeredByName,
+          isCustomerInitiated: consignments.isCustomerInitiated,
+          parcelCount: consignments.parcelCount,
+          collectedCount: consignments.collectedCount,
+          remainingCount: consignments.remainingCount,
+          status: consignments.status,
+          storageLocation: consignments.storageLocation,
+          description: consignments.description,
+          isDamaged: consignments.isDamaged,
+          damageNotes: consignments.damageNotes,
+          dispatchedAt: consignments.dispatchedAt,
+          arrivalConfirmedAt: consignments.arrivalConfirmedAt,
+          verifiedByUserId: consignments.verifiedByUserId,
+          verifiedByName: consignments.verifiedByName,
+          receivedByUserId: consignments.receivedByUserId,
+          receivedByName: consignments.receivedByName,
+          receivedAt: consignments.receivedAt,
+          waybillPaymentStatus: consignments.waybillPaymentStatus,
+          waybillPrice: consignments.waybillPrice,
+          waybillPaidAt: consignments.waybillPaidAt,
+          storekeepingPaymentStatus: consignments.storekeepingPaymentStatus,
+          storekeepingPrice: consignments.storekeepingPrice,
+          storekeepingPaidAt: consignments.storekeepingPaidAt,
+          createdAt: consignments.createdAt,
+          updatedAt: consignments.updatedAt,
+        })
+        .from(consignments)
+        .where(and(...conditions))
+        .orderBy(desc(consignments.updatedAt))
+        .limit(rowLimit);
+
+      return rows.map((r) => mapConsignment(r));
+    } catch (err) {
+      wrapDbError('getConsignmentsForMatching', err);
+    }
+  },
+
+  async getConsignmentsByIds(companyId: string, ids: string[]): Promise<Consignment[]> {
+    try {
+      const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+      if (uniqueIds.length === 0) return [];
+      const rows = await db
+        .select()
+        .from(consignments)
+        .where(and(eq(consignments.companyId, companyId), inArray(consignments.id, uniqueIds)));
+      return rows.map(mapConsignment);
+    } catch (err) {
+      wrapDbError('getConsignmentsByIds', err);
     }
   },
 

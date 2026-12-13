@@ -242,7 +242,9 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const resolvedIdMap: Record<string, string> = data.resolvedIdMap || {};
         const failedClientOpIds = new Set<string>(
           Array.isArray(data.results)
-            ? data.results.filter((r: any) => !r.success && r.clientOpId).map((r: any) => r.clientOpId)
+            ? data.results
+                .filter((r: any) => r.status !== 'synced' && r.success !== true && r.clientOpId)
+                .map((r: any) => r.clientOpId)
             : []
         );
 

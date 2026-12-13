@@ -15,6 +15,7 @@ import {
   X,
   Eye,
   MessageCircle,
+  ScanSearch,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
 import { hasReceiverPhoneNumber } from '../utils/whatsappUtils';
@@ -24,6 +25,7 @@ interface StockkeeperDeskViewProps {
   selectedBranchId: string;
   onOpenCustomerPortal?: () => void;
   onOpenWhatsApp?: (consignment: Consignment) => void;
+  onOpenScanWaybill?: () => void;
 }
 
 export const StockkeeperDeskView: React.FC<StockkeeperDeskViewProps> = ({
@@ -31,6 +33,7 @@ export const StockkeeperDeskView: React.FC<StockkeeperDeskViewProps> = ({
   selectedBranchId,
   onOpenCustomerPortal,
   onOpenWhatsApp,
+  onOpenScanWaybill,
 }) => {
   const { user, company } = useAuth();
   const { consignments, branches, drivers, vehicles, refreshData, lookupDriverByMotor } = useSync();
@@ -383,15 +386,27 @@ export const StockkeeperDeskView: React.FC<StockkeeperDeskViewProps> = ({
 
       {/* Unified Search & Filter Toolbar */}
       <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#DCE6FA] flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#2457D6] absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search waybill code, customer name, phone, or route..."
-            className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
-          />
+        <div className="flex flex-1 items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#2457D6] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search waybill code, customer name, phone, or route..."
+              className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
+            />
+          </div>
+          {onOpenScanWaybill && (
+            <button
+              type="button"
+              onClick={onOpenScanWaybill}
+              className="inline-flex items-center gap-1.5 px-4 min-h-[44px] bg-[#101C36] hover:bg-[#1D46B8] text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ScanSearch className="w-4 h-4 text-[#FF922E]" />
+              <span>Scan Waybill</span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

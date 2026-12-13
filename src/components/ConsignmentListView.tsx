@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Clock,
   X,
+  ScanSearch,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
 import { ExcelExportModal } from './ExcelExportModal';
@@ -19,6 +20,7 @@ import { ExcelExportModal } from './ExcelExportModal';
 interface ConsignmentListViewProps {
   onSelectConsignment: (consignment: Consignment) => void;
   onOpenRegister: () => void;
+  onOpenScanWaybill?: () => void;
   selectedBranchId: string;
   onNavigateToBilling?: () => void;
 }
@@ -26,6 +28,7 @@ interface ConsignmentListViewProps {
 export const ConsignmentListView: React.FC<ConsignmentListViewProps> = ({
   onSelectConsignment,
   onOpenRegister,
+  onOpenScanWaybill,
   selectedBranchId,
   onNavigateToBilling,
 }) => {
@@ -260,7 +263,17 @@ export const ConsignmentListView: React.FC<ConsignmentListViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenScanWaybill && (
+            <button
+              type="button"
+              onClick={onOpenScanWaybill}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[42px] bg-[#FF922E] hover:bg-[#EA7C17] text-[#101C36] rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+            >
+              <ScanSearch className="w-4 h-4" />
+              <span>Scan Waybill</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setIsExportModalOpen(true)}

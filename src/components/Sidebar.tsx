@@ -18,6 +18,7 @@ import {
   CreditCard,
   Award,
   MessageSquareText,
+  ScanSearch,
 } from 'lucide-react';
 
 export type NavTab =
@@ -42,6 +43,7 @@ interface SidebarProps {
   currentTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   onOpenRegisterModal: () => void;
+  onOpenScanWaybill?: () => void;
   onOpenCustomerPortal?: () => void;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
@@ -51,6 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onSelectTab,
   onOpenRegisterModal,
+  onOpenScanWaybill,
   onOpenCustomerPortal,
   isMobileOpen,
   onCloseMobile,
@@ -164,18 +167,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Primary Intake CTA */}
-        {canRegister && (
-          <div className="p-4 border-b border-white/10 relative z-10">
-            <button
-              onClick={handleRegisterClick}
-              className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-[#2457D6] to-[#1D48BA] hover:from-[#2C62EB] hover:to-[#2457D6] text-white font-semibold py-2.5 px-3.5 rounded-xl text-sm shadow-md shadow-[#2457D6]/25 transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-5 h-5 rounded-md bg-[#FF922E] text-[#101C36] flex items-center justify-center shrink-0">
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              </span>
-              <span className="whitespace-nowrap">Register Consignment</span>
-            </button>
+        {/* Primary Intake & Scan CTAs */}
+        {(canRegister || onOpenScanWaybill) && (
+          <div className="p-4 border-b border-white/10 relative z-10 space-y-2">
+            {canRegister && (
+              <button
+                onClick={handleRegisterClick}
+                className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-[#2457D6] to-[#1D48BA] hover:from-[#2C62EB] hover:to-[#2457D6] text-white font-semibold py-2.5 px-3.5 rounded-xl text-sm shadow-md shadow-[#2457D6]/25 transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-5 h-5 rounded-md bg-[#FF922E] text-[#101C36] flex items-center justify-center shrink-0">
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                </span>
+                <span className="whitespace-nowrap">Register Consignment</span>
+              </button>
+            )}
+            {onOpenScanWaybill && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenScanWaybill();
+                  onCloseMobile();
+                }}
+                className="w-full flex items-center justify-center gap-2 bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white font-semibold py-2.5 px-3.5 rounded-xl text-xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <ScanSearch className="w-4 h-4 text-[#FF922E] shrink-0" />
+                <span className="whitespace-nowrap">Scan Waybill</span>
+              </button>
+            )}
           </div>
         )}
 

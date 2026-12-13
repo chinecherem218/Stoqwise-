@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraPhotoUri: Uri? = null
     private var pendingFileChooserParams: WebChromeClient.FileChooserParams? = null
+    private var pendingVideoPermissionRequest: PermissionRequest? = null
     private var cameraPermissionAttempted = false
     private var swipeRefreshLocked = false
     private var hasMainFrameError = false
@@ -64,6 +65,21 @@ class MainActivity : AppCompatActivity() {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    private val videoPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val pending = pendingVideoPermissionRequest
+            pendingVideoPermissionRequest = null
+            if (pending != null) {
+                runCatching {
+                    if (granted) {
+                        pending.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                    } else {
+                        pending.deny()
+                    }
+                }
+            }
+        }
 
     private val cameraPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
@@ -198,6 +214,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { pendingVideoPermissionRequest?.deny() }
+        pendingVideoPermissionRequest = null
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
         CookieManager.getInstance().flush()
         binding.webView.destroy()
@@ -395,9 +413,11 @@ class MainActivity : AppCompatActivity() {
                                 Manifest.permission.CAMERA
                             ) == PackageManager.PERMISSION_GRANTED
                         ) {
-                            permRequest.grant(permRequest.resources)
+                            permRequest.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
                         } else {
-                            permRequest.deny()
+                            runCatching { pendingVideoPermissionRequest?.deny() }
+                            pendingVideoPermissionRequest = permRequest
+                            videoPermissionLauncher.launch(Manifest.permission.CAMERA)
                         }
                     } else {
                         permRequest.deny()

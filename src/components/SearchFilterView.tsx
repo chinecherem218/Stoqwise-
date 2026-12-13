@@ -9,14 +9,19 @@ import {
   History,
   User,
   X,
+  ScanSearch,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
 
 interface SearchFilterViewProps {
   onSelectConsignment: (consignment: Consignment) => void;
+  onOpenScanWaybill?: () => void;
 }
 
-export const SearchFilterView: React.FC<SearchFilterViewProps> = ({ onSelectConsignment }) => {
+export const SearchFilterView: React.FC<SearchFilterViewProps> = ({
+  onSelectConsignment,
+  onOpenScanWaybill,
+}) => {
   const { consignments, branches } = useSync();
   const { user } = useAuth();
 
@@ -120,9 +125,21 @@ export const SearchFilterView: React.FC<SearchFilterViewProps> = ({ onSelectCons
             Locate parcels by waybill code, customer names, phone numbers, drivers, or vehicle plates.
           </p>
         </div>
-        <span className="text-xs font-mono font-bold text-[#9EC0FF] tabular-nums shrink-0">
-          {filtered.length} matching records
-        </span>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {onOpenScanWaybill && (
+            <button
+              type="button"
+              onClick={onOpenScanWaybill}
+              className="inline-flex items-center gap-2 px-4 min-h-[42px] bg-white hover:bg-[#EEF4FF] text-[#101C36] rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer shadow-sm"
+            >
+              <ScanSearch className="w-4 h-4 text-[#2457D6]" />
+              <span>Scan Waybill</span>
+            </button>
+          )}
+          <span className="text-xs font-mono font-bold text-[#9EC0FF] tabular-nums shrink-0">
+            {filtered.length} matching records
+          </span>
+        </div>
       </div>
 
       {/* Filter Toolbar */}
