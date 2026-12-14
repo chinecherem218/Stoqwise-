@@ -25,7 +25,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,10 +38,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.stoqwise.smsgateway.R
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
@@ -52,12 +57,19 @@ fun QrScannerSheet(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
-    val scanner = remember { BarcodeScanning.getClient() }
+    val scanner = remember {
+        BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+        )
+    }
+    var cameraError by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
             executor.shutdown()
-            scanner.close()
+            runCatching { scanner.close() }
         }
     }
 
@@ -106,46 +118,46 @@ fun QrScannerSheet(
                     val previewView = PreviewView(ctx)
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener({
-                        val cameraProvider = cameraProviderFuture.get()
-                        val preview = Preview.Builder().build().apply {
-                            setSurfaceProvider(previewView.surfaceProvider)
-                        }
+                        try {
+                            val cameraProvider = cameraProviderFuture.get()
+                            val preview = Preview.Builder().build().apply {
+                                setSurfaceProvider(previewView.surfaceProvider)
+                            }
 
-                        val analysis = ImageAnalysis.Builder()
-                            .setTargetResolution(Size(1280, 720))
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
+                            val analysis = ImageAnalysis.Builder()
+                                .setTargetResolution(Size(1280, 720))
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build()
 
-                        var handled = false
-                        analysis.setAnalyzer(executor) { imageProxy ->
-                            val mediaImage = imageProxy.image
-                            if (mediaImage != null && !handled) {
-                                val image = InputImage.fromMediaImage(
-                                    mediaImage,
-                                    imageProxy.imageInfo.rotationDegrees
-                                )
-                                scanner.process(image)
-                                    .addOnSuccessListener { barcodes ->
-                                        val qr = barcodes.firstOrNull {
-                                            it.format == Barcode.FORMAT_QR_CODE && !it.rawValue.isNullOrBlank()
-                                        }
-                                        val value = qr?.rawValue
-                                        if (value != null && !handled) {
-                                            handled = true
-                                            ContextCompat.getMainExecutor(ctx).execute {
-                                                onQrDetected(value)
+                            var handled = false
+                            analysis.setAnalyzer(executor) { imageProxy ->
+                                val mediaImage = imageProxy.image
+                                if (mediaImage != null && !handled) {
+                                    val image = InputImage.fromMediaImage(
+                                        mediaImage,
+                                        imageProxy.imageInfo.rotationDegrees
+                                    )
+                                    scanner.process(image)
+                                        .addOnSuccessListener { barcodes ->
+                                            val qr = barcodes.firstOrNull {
+                                                it.format == Barcode.FORMAT_QR_CODE && !it.rawValue.isNullOrBlank()
+                                            }
+                                            val value = qr?.rawValue
+                                            if (value != null && !handled) {
+                                                handled = true
+                                                ContextCompat.getMainExecutor(ctx).execute {
+                                                    onQrDetected(value)
+                                                }
                                             }
                                         }
-                                    }
-                                    .addOnCompleteListener {
-                                        imageProxy.close()
-                                    }
-                            } else {
-                                imageProxy.close()
+                                        .addOnCompleteListener {
+                                            imageProxy.close()
+                                        }
+                                } else {
+                                    imageProxy.close()
+                                }
                             }
-                        }
 
-                        try {
                             cameraProvider.unbindAll()
                             cameraProvider.bindToLifecycle(
                                 lifecycleOwner,
@@ -153,12 +165,25 @@ fun QrScannerSheet(
                                 preview,
                                 analysis
                             )
-                        } catch (_: Exception) {
+                        } catch (ex: Exception) {
+                            cameraError = "Camera unavailable on this device (${ex.localizedMessage ?: ex.javaClass.simpleName}). Use manual pairing code below."
                         }
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView
                 }
             )
+            cameraError?.let { msg ->
+                Text(
+                    text = msg,
+                    color = Color(0xFFFFD166),
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .padding(24.dp)
+                        .background(Color(0xCC101C36), RoundedCornerShape(12.dp))
+                        .padding(16.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(16.dp))

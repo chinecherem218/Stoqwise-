@@ -12,7 +12,8 @@ class BootReceiver : BroadcastReceiver() {
         ) {
             val prefs = GatewayPreferences(context)
             if (prefs.isPaired && prefs.pollingEnabled) {
-                GatewayForegroundService.start(context)
+                GatewayPollWorker.schedule(context)
+                runCatching { GatewayForegroundService.start(context) }
             }
         }
     }

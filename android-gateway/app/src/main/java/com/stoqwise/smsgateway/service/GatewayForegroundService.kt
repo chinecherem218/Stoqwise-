@@ -232,8 +232,8 @@ class GatewayForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun updateNotification(text: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(text))
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        runCatching { nm.notify(NOTIFICATION_ID, buildNotification(text)) }
     }
 
     private fun buildNotification(statusText: String): Notification {
@@ -279,10 +279,20 @@ class GatewayForegroundService : Service() {
             val intent = Intent(context, GatewayForegroundService::class.java).apply {
                 action = ACTION_START
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (ex: Exception) {
+                // Android 12-15 / OEM ROMs (MIUI, HiOS, XOS, ColorOS) may block background FGS start; WorkManager stays active
+                GatewayPollWorker.schedule(context)
+                syncStateSnapshot(
+                    context,
+                    serviceRunning = false,
+                    lastError = "Background start paused by Android/OEM policy; WorkManager fallback active (${ex.javaClass.simpleName})"
+                )
             }
         }
 
@@ -290,7 +300,7 @@ class GatewayForegroundService : Service() {
             val intent = Intent(context, GatewayForegroundService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun syncStateSnapshot(

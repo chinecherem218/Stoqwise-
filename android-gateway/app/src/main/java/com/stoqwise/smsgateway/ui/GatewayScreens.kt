@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,10 +57,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.stoqwise.smsgateway.BuildConfig
 import com.stoqwise.smsgateway.R
 import com.stoqwise.smsgateway.data.GatewayPreferences
@@ -127,10 +131,26 @@ fun StoqwiseGatewayRoot() {
 @Composable
 fun PermissionSetupScreen(onContinue: () -> Unit) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var smsOk by remember { mutableStateOf(SimHelper.hasSendSmsPermission(context)) }
     var phoneOk by remember { mutableStateOf(SimHelper.hasReadPhoneStatePermission(context)) }
     var notifOk by remember { mutableStateOf(SimHelper.hasPostNotificationsPermission(context)) }
     var batteryOk by remember { mutableStateOf(SimHelper.isBatteryOptimizationIgnored(context)) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                smsOk = SimHelper.hasSendSmsPermission(context)
+                phoneOk = SimHelper.hasReadPhoneStatePermission(context)
+                notifOk = SimHelper.hasPostNotificationsPermission(context)
+                batteryOk = SimHelper.isBatteryOptimizationIgnored(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val permsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -138,6 +158,7 @@ fun PermissionSetupScreen(onContinue: () -> Unit) {
         smsOk = SimHelper.hasSendSmsPermission(context)
         phoneOk = SimHelper.hasReadPhoneStatePermission(context)
         notifOk = SimHelper.hasPostNotificationsPermission(context)
+        batteryOk = SimHelper.isBatteryOptimizationIgnored(context)
     }
 
     Column(
@@ -217,10 +238,22 @@ fun PermissionSetupScreen(onContinue: () -> Unit) {
 
         OutlinedButton(
             onClick = {
-                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:${context.packageName}")
+                val candidates = listOf(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                    },
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                    }
+                )
+                for (candidate in candidates) {
+                    val launched = runCatching {
+                        context.startActivity(candidate)
+                        true
+                    }.getOrDefault(false)
+                    if (launched) break
                 }
-                runCatching { context.startActivity(intent) }
                 batteryOk = SimHelper.isBatteryOptimizationIgnored(context)
             },
             modifier = Modifier.fillMaxWidth()

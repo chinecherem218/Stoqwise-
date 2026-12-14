@@ -1,0 +1,98 @@
+name: STOQWISE SMS Gateway Pre-Rebuild Forensic Diagnosis
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing GitHub Release tag to inspect (leave blank for latest non-draft release)'
+        required: false
+        default: ''
+      asset_name:
+        description: 'Release asset filename to inspect'
+        required: false
+        default: 'STOQWISE-sms-gateway-release.apk'
+      android_api:
+        description: 'Android API level for live adb install reproduction (default 30 = Android 11)'
+        required: false
+        default: '30'
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose-existing-release-apk:
+    name: Forensic Audit of Existing Release APK (Zero Rebuild)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository (diagnostic scripts only)
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 17 (for apksigner & apkanalyzer)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Enable KVM for Android emulator reproduction
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Download exact existing APK from GitHub Releases (no rebuild)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          ASSET_NAME: ${{ github.event.inputs.asset_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/forensic"
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="$(gh release list --limit 10 --json tagName,isDraft --jq '[.[] | select(.isDraft == false)][0].tagName')"
+          fi
+          if [ -z "$TAG" ]; then
+            echo "::error::No published GitHub Release found to inspect."
+            exit 1
+          fi
+          echo "TARGET_RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Downloading '$ASSET_NAME' from release '$TAG'..."
+          gh release download "$TAG" --pattern "$ASSET_NAME" --dir "$RUNNER_TEMP/forensic"
+          ls -lh "$RUNNER_TEMP/forensic"
+
+      - name: Ensure Android Build-Tools & Platform-Tools are present
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          APKANALYZER_FOUND="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 4 -type f -name apkanalyzer 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$APKANALYZER_FOUND" ] && [ -x "$APKANALYZER_FOUND" ]; then
+            echo "APKANALYZER_BIN=$APKANALYZER_FOUND" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run static forensic inspection + live Android adb install reproduction
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ github.event.inputs.android_api || '30' }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            chmod +x .github/scripts/forensic-diagnose-apk.sh
+            ASSET="${RUNNER_TEMP}/forensic/${{ github.event.inputs.asset_name || 'STOQWISE-sms-gateway-release.apk' }}"
+            .github/scripts/forensic-diagnose-apk.sh "$ASSET" "$RUNNER_TEMP/forensic/forensic-report.md" "$RUNNER_TEMP/forensic/forensic-raw.log"
+            cat "$RUNNER_TEMP/forensic/forensic-report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload forensic report & raw PackageManager logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: stoqwise-gateway-forensic-report-${{ env.TARGET_RELEASE_TAG || 'latest' }}
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/forensic/forensic-report.md
+            ${{ runner.temp }}/forensic/forensic-raw.log

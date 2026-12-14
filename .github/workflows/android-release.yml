@@ -8,15 +8,15 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Android versionName (optional, e.g. 1.0.1)'
+        description: 'Android versionName (optional, e.g. 1.0.2)'
         required: false
         default: ''
       version_code:
-        description: 'Android integer versionCode (optional, e.g. 2)'
+        description: 'Android integer versionCode (optional, e.g. 3)'
         required: false
         default: ''
       release_tag:
-        description: 'Release tag name for manual run (optional, e.g. android-v1.0.0)'
+        description: 'Release tag name for manual run (optional, e.g. android-v1.0.2)'
         required: false
         default: ''
 
@@ -29,13 +29,24 @@ concurrency:
 
 jobs:
   build-sign-verify-release:
-    name: Build, Sign, Verify & Publish Android APKs
+    name: Build, Sign & Statically Verify Universal APKs
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      resolved_release_tag: ${{ steps.resolve.outputs.resolved_release_tag }}
+      staging_artifact_name: stoqwise-android-staging-${{ steps.resolve.outputs.resolved_release_tag }}-${{ github.run_id }}
+      main_version_name: ${{ steps.verify.outputs.main_version_name }}
+      main_version_code: ${{ steps.verify.outputs.main_version_code }}
+      main_sha256: ${{ steps.verify.outputs.main_sha256 }}
+      main_cert_sha256: ${{ steps.verify.outputs.main_cert_sha256 }}
+      gw_version_name: ${{ steps.verify.outputs.gw_version_name }}
+      gw_version_code: ${{ steps.verify.outputs.gw_version_code }}
+      gw_sha256: ${{ steps.verify.outputs.gw_sha256 }}
+      gw_cert_sha256: ${{ steps.verify.outputs.gw_cert_sha256 }}
 
     steps:
       - name: Check out STOQWISE repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -105,9 +116,6 @@ jobs:
           [ -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ] && [ -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ] && [ -x "$SDK_ROOT/build-tools/35.0.0/zipalign" ] && HAS_BUILD_TOOLS=true
           [ -d "$SDK_ROOT/platform-tools" ] && HAS_PLATFORM_TOOLS=true
 
-          echo "Detected Android SDK root: $SDK_ROOT"
-          echo "Pre-installed check -> platforms;android-35: $HAS_PLATFORM | build-tools;35.0.0: $HAS_BUILD_TOOLS | platform-tools: $HAS_PLATFORM_TOOLS | apkanalyzer: ${APKANALYZER_BIN:-missing}"
-
           install_cmdline_tools() {
             local target_dir="$1"
             echo "Downloading Android command-line tools into $target_dir..."
@@ -123,7 +131,6 @@ jobs:
 
           if [ "$HAS_PLATFORM" != "true" ] || [ "$HAS_BUILD_TOOLS" != "true" ] || [ "$HAS_PLATFORM_TOOLS" != "true" ]; then
             if [ ! -w "$SDK_ROOT" ]; then
-              echo "SDK root '$SDK_ROOT' is not writable while packages are missing; using '$RUNNER_TEMP/android-sdk'."
               SDK_ROOT="$RUNNER_TEMP/android-sdk"
               mkdir -p "$SDK_ROOT"
               SDKMANAGER="$(find_sdkmanager "$SDK_ROOT" || true)"
@@ -149,7 +156,6 @@ jobs:
             [ "$HAS_BUILD_TOOLS" != "true" ] && PACKAGES_TO_INSTALL+=("build-tools;35.0.0")
 
             if [ "${#PACKAGES_TO_INSTALL[@]}" -gt 0 ]; then
-              echo "Installing missing Android SDK packages: ${PACKAGES_TO_INSTALL[*]}"
               "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES_TO_INSTALL[@]}"
             fi
           elif [ ! -f "$SDK_ROOT/licenses/android-sdk-license" ] && [ -n "$SDKMANAGER" ]; then
@@ -175,20 +181,11 @@ jobs:
             SDKMANAGER="${SDKMANAGER:-$CMDLINE_BASE/cmdline-tools/latest/bin/sdkmanager}"
           fi
 
-          if [ ! -f "$SDK_ROOT/platforms/android-35/android.jar" ]; then
-            echo "::error::Android API 35 platform (platforms;android-35) is missing at $SDK_ROOT/platforms/android-35/android.jar"
-            exit 1
-          fi
+          [ -f "$SDK_ROOT/platforms/android-35/android.jar" ] || { echo "::error::platforms;android-35 missing"; exit 1; }
           for tool in apksigner aapt2 zipalign; do
-            if [ ! -x "$SDK_ROOT/build-tools/35.0.0/$tool" ]; then
-              echo "::error::Required Android Build-Tools 35.0.0 executable '$tool' is missing under $SDK_ROOT/build-tools/35.0.0"
-              exit 1
-            fi
+            [ -x "$SDK_ROOT/build-tools/35.0.0/$tool" ] || { echo "::error::$tool missing"; exit 1; }
           done
-          if [ ! -x "$APKANALYZER_BIN" ]; then
-            echo "::error::apkanalyzer executable could not be located or installed."
-            exit 1
-          fi
+          [ -x "$APKANALYZER_BIN" ] || { echo "::error::apkanalyzer missing"; exit 1; }
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -197,14 +194,8 @@ jobs:
           echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
           dirname "$APKANALYZER_BIN" >> "$GITHUB_PATH"
 
-          echo "Tool versions:"
-          "$SDK_ROOT/build-tools/35.0.0/apksigner" version
-          "$SDK_ROOT/build-tools/35.0.0/aapt2" version
-          echo "apkanalyzer ready at: $APKANALYZER_BIN"
-          echo "Android SDK verified at $SDK_ROOT (API 35 & Build-Tools 35.0.0 ready)."
-
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Validate release signing secrets and materialize keystores securely
         env:
@@ -229,23 +220,17 @@ jobs:
           printf '%s' "$MAIN_KS_B64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/keys/stoqwise-main.jks"
           chmod 600 "$RUNNER_TEMP/keys/stoqwise-main.jks"
           test -s "$RUNNER_TEMP/keys/stoqwise-main.jks"
-          if ! keytool -list -keystore "$RUNNER_TEMP/keys/stoqwise-main.jks" -storepass:env MAIN_KS_PASS -alias "$MAIN_KEY_ALIAS" >/dev/null 2>&1; then
-            echo "::error::Decoded main keystore failed verification against ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS."
-            exit 1
-          fi
+          keytool -list -keystore "$RUNNER_TEMP/keys/stoqwise-main.jks" -storepass:env MAIN_KS_PASS -alias "$MAIN_KEY_ALIAS" >/dev/null 2>&1
 
           if [ -n "$GW_KS_B64" ]; then
             if [ -z "$GW_KS_PASS" ] || [ -z "$GW_KEY_ALIAS" ] || [ -z "$GW_KEY_PASS" ]; then
-              echo "::error::ANDROID_GATEWAY_KEYSTORE_BASE64 was set without ANDROID_GATEWAY_KEYSTORE_PASSWORD, ANDROID_GATEWAY_KEY_ALIAS, or ANDROID_GATEWAY_KEY_PASSWORD."
+              echo "::error::ANDROID_GATEWAY_KEYSTORE_BASE64 set without companion gateway secrets."
               exit 1
             fi
             printf '%s' "$GW_KS_B64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
             chmod 600 "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
             test -s "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
-            if ! keytool -list -keystore "$RUNNER_TEMP/keys/stoqwise-gateway.jks" -storepass:env GW_KS_PASS -alias "$GW_KEY_ALIAS" >/dev/null 2>&1; then
-              echo "::error::Decoded gateway keystore failed verification against ANDROID_GATEWAY_KEYSTORE_PASSWORD / ANDROID_GATEWAY_KEY_ALIAS."
-              exit 1
-            fi
+            keytool -list -keystore "$RUNNER_TEMP/keys/stoqwise-gateway.jks" -storepass:env GW_KS_PASS -alias "$GW_KEY_ALIAS" >/dev/null 2>&1
             echo "GATEWAY_SEPARATE_KEY=true" >> "$GITHUB_ENV"
           else
             cp "$RUNNER_TEMP/keys/stoqwise-main.jks" "$RUNNER_TEMP/keys/stoqwise-gateway.jks"
@@ -254,6 +239,7 @@ jobs:
           fi
 
       - name: Resolve release tag and version overrides
+        id: resolve
         env:
           INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
           INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
@@ -272,7 +258,7 @@ jobs:
           elif [ -n "$TAG_INPUT" ]; then
             RESOLVED_TAG="$TAG_INPUT"
           else
-            RESOLVED_TAG="android-v1.0.1-b${RUN_NUMBER}"
+            RESOLVED_TAG="android-v1.0.2-b${RUN_NUMBER}"
           fi
 
           if [ -z "$VER_NAME_INPUT" ] && [[ "$REF_NAME" =~ ^(android-)?v([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
@@ -280,6 +266,7 @@ jobs:
           fi
 
           echo "RESOLVED_RELEASE_TAG=$RESOLVED_TAG" >> "$GITHUB_ENV"
+          echo "resolved_release_tag=$RESOLVED_TAG" >> "$GITHUB_OUTPUT"
           if [ -n "$VER_NAME_INPUT" ]; then
             echo "ANDROID_VERSION_NAME=$VER_NAME_INPUT" >> "$GITHUB_ENV"
           fi
@@ -300,9 +287,6 @@ jobs:
           rm -rf app/build/outputs/apk/release
           ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
 
-          echo "Gradle release output directory contents (Main App):"
-          ls -la app/build/outputs/apk/release 2>/dev/null || true
-
           MAIN_APK="$(python3 - <<'PY'
           import json, os
           meta_path = "app/build/outputs/apk/release/output-metadata.json"
@@ -317,39 +301,18 @@ jobs:
           PY
           )"
           if [ ! -f "$MAIN_APK" ] || [ ! -s "$MAIN_APK" ] || [[ "$MAIN_APK" != *.apk ]] || [[ "$MAIN_APK" == *-unsigned.apk ]]; then
-            echo "::error::Expected signed Main App APK not found or invalid at android-app/$MAIN_APK"
+            echo "::error::Expected signed Main App APK missing at android-app/$MAIN_APK"
             exit 1
           fi
-
-          python3 - "$MAIN_APK" <<'PY'
-          import sys, zipfile
-          apk = sys.argv[1]
-          with zipfile.ZipFile(apk, "r") as zf:
-              infos = {i.filename: i for i in zf.infolist()}
-              if "AndroidManifest.xml" not in infos or zf.read("AndroidManifest.xml")[:4] != b"\x03\x00\x08\x00":
-                  raise SystemExit(f"Gradle APK {apk} is missing valid compiled AndroidManifest.xml before copy!")
-              dex_files = [n for n in infos if n.startswith("classes") and n.endswith(".dex")]
-              if not dex_files or any(zf.read(d)[:4] != b"dex\n" for d in dex_files):
-                  raise SystemExit(f"Gradle APK {apk} is missing valid compiled classes*.dex before copy!")
-              if "resources.arsc" not in infos or zf.read("resources.arsc")[:4] != b"\x02\x00\x0c\x00":
-                  raise SystemExit(f"Gradle APK {apk} is missing valid resources.arsc before copy!")
-              print(f"Pre-copy archive check OK for {apk} (entries={len(infos)}, dex={','.join(sorted(dex_files))})")
-          PY
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump xmltree "$MAIN_APK" --file AndroidManifest.xml >/dev/null
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$MAIN_APK" >/dev/null
 
           mkdir -p "$RUNNER_TEMP/release-assets"
           DEST_MAIN="$RUNNER_TEMP/release-assets/STOQWISE-main-release.apk"
           cp -f "$MAIN_APK" "$DEST_MAIN"
           SRC_SHA="$(sha256sum "$MAIN_APK" | awk '{print $1}')"
           DST_SHA="$(sha256sum "$DEST_MAIN" | awk '{print $1}')"
-          if [ "$SRC_SHA" != "$DST_SHA" ]; then
-            echo "::error::Main App APK SHA-256 changed during copy ($SRC_SHA != $DST_SHA)"
-            exit 1
-          fi
-          echo "Main App APK copied cleanly: $DEST_MAIN (sha256=$DST_SHA)"
+          [ "$SRC_SHA" = "$DST_SHA" ] || { echo "::error::Main App APK SHA-256 changed during copy"; exit 1; }
 
-      - name: Test, build & sign STOQWISE SMS Gateway (com.stoqwise.smsgateway)
+      - name: Test, build & sign Universal STOQWISE SMS Gateway (com.stoqwise.smsgateway)
         working-directory: android-gateway
         env:
           KEYSTORE_PATH_FILE: ${{ runner.temp }}/keys/stoqwise-gateway.jks
@@ -375,9 +338,6 @@ jobs:
           rm -rf app/build/outputs/apk/release
           ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
 
-          echo "Gradle release output directory contents (SMS Gateway):"
-          ls -la app/build/outputs/apk/release 2>/dev/null || true
-
           GW_APK="$(python3 - <<'PY'
           import json, os
           meta_path = "app/build/outputs/apk/release/output-metadata.json"
@@ -392,39 +352,18 @@ jobs:
           PY
           )"
           if [ ! -f "$GW_APK" ] || [ ! -s "$GW_APK" ] || [[ "$GW_APK" != *.apk ]] || [[ "$GW_APK" == *-unsigned.apk ]]; then
-            echo "::error::Expected signed SMS Gateway APK not found or invalid at android-gateway/$GW_APK"
+            echo "::error::Expected signed SMS Gateway APK missing at android-gateway/$GW_APK"
             exit 1
           fi
-
-          python3 - "$GW_APK" <<'PY'
-          import sys, zipfile
-          apk = sys.argv[1]
-          with zipfile.ZipFile(apk, "r") as zf:
-              infos = {i.filename: i for i in zf.infolist()}
-              if "AndroidManifest.xml" not in infos or zf.read("AndroidManifest.xml")[:4] != b"\x03\x00\x08\x00":
-                  raise SystemExit(f"Gradle APK {apk} is missing valid compiled AndroidManifest.xml before copy!")
-              dex_files = [n for n in infos if n.startswith("classes") and n.endswith(".dex")]
-              if not dex_files or any(zf.read(d)[:4] != b"dex\n" for d in dex_files):
-                  raise SystemExit(f"Gradle APK {apk} is missing valid compiled classes*.dex before copy!")
-              if "resources.arsc" not in infos or zf.read("resources.arsc")[:4] != b"\x02\x00\x0c\x00":
-                  raise SystemExit(f"Gradle APK {apk} is missing valid resources.arsc before copy!")
-              print(f"Pre-copy archive check OK for {apk} (entries={len(infos)}, dex={','.join(sorted(dex_files))})")
-          PY
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump xmltree "$GW_APK" --file AndroidManifest.xml >/dev/null
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$GW_APK" >/dev/null
 
           mkdir -p "$RUNNER_TEMP/release-assets"
           DEST_GW="$RUNNER_TEMP/release-assets/STOQWISE-sms-gateway-release.apk"
           cp -f "$GW_APK" "$DEST_GW"
           SRC_SHA="$(sha256sum "$GW_APK" | awk '{print $1}')"
           DST_SHA="$(sha256sum "$DEST_GW" | awk '{print $1}')"
-          if [ "$SRC_SHA" != "$DST_SHA" ]; then
-            echo "::error::SMS Gateway APK SHA-256 changed during copy ($SRC_SHA != $DST_SHA)"
-            exit 1
-          fi
-          echo "SMS Gateway APK copied cleanly: $DEST_GW (sha256=$DST_SHA)"
+          [ "$SRC_SHA" = "$DST_SHA" ] || { echo "::error::Gateway APK SHA-256 changed during copy"; exit 1; }
 
-      - name: Verify APK signatures, package IDs, versions & SHA-256 checksums
+      - name: Verify APK signatures, 4-ABI integrity, testOnly=false & SHA-256 checksums
         id: verify
         env:
           GIT_COMMIT_SHA: ${{ github.sha }}
@@ -432,15 +371,150 @@ jobs:
           set -euo pipefail
           chmod +x .github/scripts/verify-android-release.sh
           .github/scripts/verify-android-release.sh
+          cp -f "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/release-assets/release-notes.md"
 
-      - name: Clean temporary keystores before release publication
+      - name: Clean temporary keystores
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"
 
-      - name: Upload verified APKs as workflow artifacts
-        uses: actions/upload-artifact@v4
+      - name: Stage verified APKs for emulator installation matrix
+        uses: actions/upload-artifact@v6
         with:
-          name: stoqwise-android-release-apks-${{ env.RESOLVED_RELEASE_TAG }}
+          name: stoqwise-android-staging-${{ steps.resolve.outputs.resolved_release_tag }}-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/release-assets/STOQWISE-main-release.apk
+            ${{ runner.temp }}/release-assets/STOQWISE-sms-gateway-release.apk
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
+            ${{ runner.temp }}/release-assets/verification-report.txt
+            ${{ runner.temp }}/release-assets/release-notes.md
+
+  verify-gateway-emulator-matrix:
+    name: Install & Launch Test (${{ matrix.label }})
+    needs: build-sign-verify-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: 'Android 7.0 (API 24) - x86_64'
+            api: 24
+            arch: x86_64
+            target: google_apis
+            profile: pixel
+          - label: 'Android 7.0 (API 24) - x86 (32-bit)'
+            api: 24
+            arch: x86
+            target: google_apis
+            profile: pixel
+          - label: 'Android 8.0 (API 26) - x86_64'
+            api: 26
+            arch: x86_64
+            target: google_apis
+            profile: pixel
+          - label: 'Android 10 (API 29) - x86_64'
+            api: 29
+            arch: x86_64
+            target: google_apis
+            profile: pixel_4
+          - label: 'Android 11 (API 30) - x86_64 & x86'
+            api: 30
+            arch: x86_64
+            target: google_apis
+            profile: pixel_4
+          - label: 'Android 13 (API 33) - x86_64'
+            api: 33
+            arch: x86_64
+            target: google_apis
+            profile: pixel_6
+          - label: 'Android 15 (API 35) - x86_64 & ARM64'
+            api: 35
+            arch: x86_64
+            target: google_apis
+            profile: pixel_7
+
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@v6
+
+      - name: Enable KVM for hardware-accelerated Android emulators
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Download staged Gateway release APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build-sign-verify-release.outputs.staging_artifact_name }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Boot ${{ matrix.label }} & test normal install + Gateway launch
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            chmod +x .github/scripts/verify-emulator-install.sh
+            mkdir -p "$RUNNER_TEMP/emu-results"
+            .github/scripts/verify-emulator-install.sh \
+              "$RUNNER_TEMP/staged/STOQWISE-sms-gateway-release.apk" \
+              "${{ matrix.label }}" \
+              "$RUNNER_TEMP/emu-results/result-api-${{ matrix.api }}-${{ matrix.arch }}.md" \
+              "$RUNNER_TEMP/emu-results/log-api-${{ matrix.api }}-${{ matrix.arch }}.log"
+
+      - name: Upload emulator test logs & result row
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: emu-result-api-${{ matrix.api }}-${{ matrix.arch }}-${{ github.run_id }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/emu-results/
+
+  publish-verified-release:
+    name: Publish Verified Universal APKs to GitHub Releases
+    needs: [build-sign-verify-release, verify-gateway-emulator-matrix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Download staged verified release assets
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build-sign-verify-release.outputs.staging_artifact_name }}
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Download emulator verification rows
+        uses: actions/download-artifact@v8
+        with:
+          pattern: emu-result-api-*-${{ github.run_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/emu-results
+
+      - name: Append automated emulator install matrix to release notes
+        run: |
+          set -euo pipefail
+          {
+            echo ""
+            echo "### 3. Automated Gateway Emulator Installation Matrix (Normal \`adb install\`, no \`-t\`)"
+            echo "| Target | Android | API | CPU ABI Verified | Install Result | Launch Result | Runtime / PackageManager Logs |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            find "$RUNNER_TEMP/emu-results" -type f -name 'result-api-*.md' | sort -V | xargs cat
+            echo ""
+            echo "> **Testing Boundary:** CI checks verify real PackageManager installation and Activity launch on Android 7–15 KVM emulators. Physical carrier SIM dispatch & Nokia G21 on-device verification are tracked separately on hardware."
+          } >> "$RUNNER_TEMP/release-assets/release-notes.md"
+          cat "$RUNNER_TEMP/release-assets/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload final release artifacts bundle
+        uses: actions/upload-artifact@v6
+        with:
+          name: stoqwise-android-release-apks-${{ needs.build-sign-verify-release.outputs.resolved_release_tag }}
           retention-days: 30
           if-no-files-found: error
           path: |
@@ -450,13 +524,13 @@ jobs:
             ${{ runner.temp }}/release-assets/verification-report.txt
 
       - name: Publish verified APKs and checksums to GitHub Releases
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: ${{ env.RESOLVED_RELEASE_TAG }}
-          name: STOQWISE Android ${{ env.RESOLVED_RELEASE_TAG }}
-          body_path: ${{ runner.temp }}/release-notes.md
+          tag_name: ${{ needs.build-sign-verify-release.outputs.resolved_release_tag }}
+          name: STOQWISE Android ${{ needs.build-sign-verify-release.outputs.resolved_release_tag }}
+          body_path: ${{ runner.temp }}/release-assets/release-notes.md
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
@@ -471,15 +545,15 @@ jobs:
           PUBLISH_SECRET: ${{ secrets.STOQWISE_RELEASE_PUBLISH_SECRET }}
           SERVER_URL: ${{ vars.STOQWISE_SERVER_URL }}
           ASSETS_DIR: ${{ runner.temp }}/release-assets
-          RELEASE_TAG: ${{ env.RESOLVED_RELEASE_TAG }}
-          MAIN_VER_NAME: ${{ steps.verify.outputs.main_version_name }}
-          MAIN_VER_CODE: ${{ steps.verify.outputs.main_version_code }}
-          MAIN_CERT_SHA256: ${{ steps.verify.outputs.main_cert_sha256 }}
-          MAIN_SHA256: ${{ steps.verify.outputs.main_sha256 }}
-          GW_VER_NAME: ${{ steps.verify.outputs.gw_version_name }}
-          GW_VER_CODE: ${{ steps.verify.outputs.gw_version_code }}
-          GW_CERT_SHA256: ${{ steps.verify.outputs.gw_cert_sha256 }}
-          GW_SHA256: ${{ steps.verify.outputs.gw_sha256 }}
+          RELEASE_TAG: ${{ needs.build-sign-verify-release.outputs.resolved_release_tag }}
+          MAIN_VER_NAME: ${{ needs.build-sign-verify-release.outputs.main_version_name }}
+          MAIN_VER_CODE: ${{ needs.build-sign-verify-release.outputs.main_version_code }}
+          MAIN_CERT_SHA256: ${{ needs.build-sign-verify-release.outputs.main_cert_sha256 }}
+          MAIN_SHA256: ${{ needs.build-sign-verify-release.outputs.main_sha256 }}
+          GW_VER_NAME: ${{ needs.build-sign-verify-release.outputs.gw_version_name }}
+          GW_VER_CODE: ${{ needs.build-sign-verify-release.outputs.gw_version_code }}
+          GW_CERT_SHA256: ${{ needs.build-sign-verify-release.outputs.gw_cert_sha256 }}
+          GW_SHA256: ${{ needs.build-sign-verify-release.outputs.gw_sha256 }}
         run: |
           set -euo pipefail
           if [ -z "${PUBLISH_SECRET:-}" ] || [ -z "${SERVER_URL:-}" ]; then

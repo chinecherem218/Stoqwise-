@@ -185,11 +185,22 @@ verify_apk() {
   set +e
   unzip_diag="$(unzip -lv "$apk_path" 2>&1)"
   archive_report="$(python3 - "$apk_path" "$expected_pkg" <<'PY'
-import sys, zipfile
+import struct, sys, zipfile
 
 apk_path, expected_pkg = sys.argv[1], sys.argv[2]
+expected_elf = {
+    "arm64-v8a": 183,
+    "armeabi-v7a": 40,
+    "x86": 3,
+    "x86_64": 62,
+}
 with zipfile.ZipFile(apk_path, "r") as zf:
     infos = {info.filename: info for info in zf.infolist()}
+
+    nested_or_bundle = [name for name in infos if name.endswith(".apk") or name.endswith(".pb") or name.startswith("base/")]
+    if nested_or_bundle:
+        print(f"FAIL|Standalone monolithic APK|Bundle/split artifacts detected: {','.join(nested_or_bundle[:5])}|Generated file is not a standalone installable APK.")
+        sys.exit(13)
 
     manifest = infos.get("AndroidManifest.xml")
     if not manifest or manifest.file_size <= 0:
@@ -228,16 +239,24 @@ with zipfile.ZipFile(apk_path, "r") as zf:
         sys.exit(9)
 
     if expected_pkg == "com.stoqwise.smsgateway":
-        for abi in ("arm64-v8a", "armeabi-v7a"):
+        for abi, expected_machine in expected_elf.items():
             for so_name in ("libbarhopper_v3.so", "libimage_processing_util_jni.so"):
                 so_path = f"lib/{abi}/{so_name}"
                 so_info = infos.get(so_path)
                 if not so_info or so_info.file_size <= 0:
-                    print(f"FAIL|Native library {so_path} present|Missing|ML Kit/CameraX native dependency omitted from Gateway APK.")
+                    print(f"FAIL|Native library {so_path} present|Missing|4-ABI universal requirement violated: {so_path} omitted from Gateway APK.")
                     sys.exit(10)
                 if so_info.compress_type == zipfile.ZIP_STORED:
                     print(f"FAIL|Deflated compression for {so_path}|Stored|Native library stored uncompressed despite extractNativeLibs=true.")
                     sys.exit(11)
+                so_bytes = zf.read(so_path)
+                if len(so_bytes) < 20 or so_bytes[:4] != b"\x7fELF":
+                    print(f"FAIL|Valid ELF header for {so_path}|Invalid magic|Native library {so_path} is corrupted.")
+                    sys.exit(14)
+                e_machine = struct.unpack("<H", so_bytes[18:20])[0]
+                if e_machine != expected_machine:
+                    print(f"FAIL|ELF architecture for {so_path}|e_machine={e_machine}|Expected ELF machine {expected_machine} for {abi}.")
+                    sys.exit(15)
         stored_sos = [name for name, info in infos.items() if name.startswith("lib/") and name.endswith(".so") and info.compress_type == zipfile.ZIP_STORED]
         if stored_sos:
             print(f"FAIL|All .so libs Deflated|Stored: {','.join(stored_sos)}|Uncompressed native libraries conflict with extractNativeLibs=true.")
@@ -401,10 +420,10 @@ PY
       "min_sdk='$min_sdk' xmltree='$xml_min_sdk'" "Consistent minSdk" "Conflict ($min_sdk vs $xml_min_sdk)" \
       "minSdkVersion reported differently by apkanalyzer and binary AndroidManifest xmltree."
   fi
-  if [ "$min_sdk" -gt 30 ]; then
-    fail_check "$label" "$apk_name" "minSdkVersion Android 11 compatibility" "1" \
-      "minSdk=$min_sdk" "minSdk <= 30 (Android 11)" "minSdk=$min_sdk" \
-      "minSdk exceeds API 30, preventing installation on Android 11 devices."
+  if [ "$min_sdk" -gt 24 ]; then
+    fail_check "$label" "$apk_name" "minSdkVersion Android 7.0+ compatibility" "1" \
+      "minSdk=$min_sdk" "minSdk <= 24 (Android 7.0)" "minSdk=$min_sdk" \
+      "minSdk exceeds API 24, excluding Android 7.0+ devices."
   fi
 
   # E. Target SDK extraction from apkanalyzer + aapt2 badging + aapt2 xmltree
@@ -441,19 +460,38 @@ PY
       "Gradle targetSdk is not set to API 35."
   fi
 
-  # H2. Gateway native ABI & Android 11 extractNativeLibs manifest checks
+  # H2. Reject android:testOnly="true" and split-APK attributes unconditionally
+  if printf '%s\n' "$manifest_tree" | grep -qiE "testOnly.*(=true|\(type 0x12\)0xffffffff)" || printf '%s\n' "$an_manifest" | grep -qiE 'android:testOnly="true"'; then
+    fail_check "$label" "$apk_name" "testOnly attribute check" "1" "android:testOnly=true detected" \
+      "android:testOnly absent or false" "testOnly=true" \
+      "testOnly=true causes standard Android PackageInstaller to reject user installs (INSTALL_FAILED_TEST_ONLY)."
+  fi
+  if printf '%s\n' "$an_manifest" | grep -qiE '<manifest[^>]*[[:space:]]split='; then
+    fail_check "$label" "$apk_name" "Standalone non-split APK check" "1" "split attribute found in manifest" \
+      "Monolithic standalone APK without split attribute" "Split APK" \
+      "Split APKs cannot be installed standalone without companion configuration APKs."
+  fi
+
+  # H3. Gateway 4-ABI, extractNativeLibs, and optional hardware feature checks
   if [ "$expected_pkg" = "com.stoqwise.smsgateway" ]; then
-    if [[ "$native_line" != *"arm64-v8a"* ]] || [[ "$native_line" != *"armeabi-v7a"* ]]; then
-      fail_check "$label" "$apk_name" "aapt2 dump badging (native-code)" "1" "${native_line:-none}" \
-        "native-code containing arm64-v8a and armeabi-v7a" "'${native_line:-none}'" \
-        "abiFilters in android-gateway build.gradle missing required ARM architectures."
-    fi
+    for req_abi in arm64-v8a armeabi-v7a x86 x86_64; do
+      if [[ "$native_line" != *"$req_abi"* ]]; then
+        fail_check "$label" "$apk_name" "aapt2 dump badging (native-code)" "1" "${native_line:-none}" \
+          "native-code containing arm64-v8a, armeabi-v7a, x86, x86_64" "'${native_line:-none}'" \
+          "abiFilters in android-gateway build.gradle missing required architecture '$req_abi'."
+      fi
+    done
     if ! printf '%s\n' "$manifest_tree" | grep -qiE "extractNativeLibs.*(=true|\(type 0x12\)0xffffffff)"; then
       fail_check "$label" "$apk_name" "aapt2 dump xmltree (extractNativeLibs)" "1" "$manifest_tree" \
         "android:extractNativeLibs=true" "Missing or false" \
-        "Android 11 native library extraction flag missing in AndroidManifest.xml."
+        "Android native library extraction flag missing in AndroidManifest.xml."
     fi
-    echo "Gateway native library check passed: arm64-v8a & armeabi-v7a contain compressed native libraries with extractNativeLibs=true"
+    if printf '%s\n' "$badging" | grep -qiE "^uses-feature: name='android\.hardware\.(telephony|camera)'"; then
+      fail_check "$label" "$apk_name" "aapt2 hardware feature filter check" "1" "$badging" \
+        "uses-feature-not-required for telephony and camera" "Mandatory uses-feature found" \
+        "Required hardware feature prevents installation on devices or emulators without declared feature flags."
+    fi
+    echo "Gateway universal check passed: 4 ABIs (arm64-v8a, armeabi-v7a, x86, x86_64), extractNativeLibs=true, testOnly=false, optional features"
   fi
 
   local file_sha256
