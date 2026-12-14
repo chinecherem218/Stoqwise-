@@ -159,7 +159,6 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   const waybillScanCacheRef = useRef<Map<string, any>>(new Map());
   const pendingClientOpIdRef = useRef<string>(`op_cng_${Date.now()}_${Math.floor(Math.random() * 10000)}`);
 
-  const scanCameraInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const parcelCameraInputRef = useRef<HTMLInputElement | null>(null);
   const parcelGalleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -957,70 +956,46 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
               )}
 
               {company?.aiScannerEnabled !== false && (
-                <div className="p-4 rounded-2xl bg-[#EEF4FF] border border-[#C5D6F5] space-y-2.5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-bold text-[#101C36] flex items-center gap-1.5">
-                        <ScanLine className="w-4 h-4 text-[#2457D6]" />
-                        <span>Scan Paper Waybill</span>
-                      </p>
-                      <p className="text-[11px] text-[#5C6F91] mt-0.5">
-                        Upload a photo of a handwritten or printed waybill to pre-fill fields for review before saving.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={scanningWaybill}
-                        onClick={() => triggerFilePicker(scanCameraInputRef)}
-                        className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] rounded-xl text-xs font-bold text-white transition-all shrink-0 cursor-pointer ${
-                          scanningWaybill
-                            ? 'bg-slate-400 cursor-not-allowed'
-                            : 'bg-[#2457D6] hover:bg-[#1D46B8] shadow-xs'
-                        }`}
-                      >
-                        {scanningWaybill ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            <span>Scanning Waybill...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Camera className="w-4 h-4" />
-                            <span>Take Picture of Waybill</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={scanningWaybill}
-                        onClick={() => triggerFilePicker(scanInputRef)}
-                        title="Upload waybill photo from gallery"
-                        aria-label="Upload waybill photo from gallery"
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[40px] rounded-xl text-xs font-semibold text-[#101C36] bg-white hover:bg-[#DCE6FA] border border-[#C5D6F5] transition-all shrink-0 cursor-pointer disabled:opacity-50"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Upload</span>
-                      </button>
-                    </div>
-                    <input
-                      ref={scanCameraInputRef}
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      disabled={scanningWaybill}
-                      onChange={handleScanWaybillUpload}
-                      className="hidden"
-                    />
-                    <input
-                      ref={scanInputRef}
-                      type="file"
-                      accept="image/*"
-                      disabled={scanningWaybill}
-                      onChange={handleScanWaybillUpload}
-                      className="hidden"
-                    />
+                <div className="p-4 rounded-2xl bg-[#EEF4FF] border border-[#C5D6F5] space-y-3">
+                  <div>
+                    <p className="text-xs font-bold text-[#101C36] flex items-center gap-1.5">
+                      <ScanLine className="w-4 h-4 text-[#2457D6]" />
+                      <span>Scan Paper Waybill</span>
+                    </p>
+                    <p className="text-[11px] text-[#5C6F91] mt-0.5">
+                      Take a new photo or select an existing image of a handwritten or printed waybill to pre-fill fields for review before saving.
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    disabled={scanningWaybill}
+                    onClick={() => triggerFilePicker(scanInputRef)}
+                    className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl text-xs font-bold text-white transition-all cursor-pointer ${
+                      scanningWaybill
+                        ? 'bg-slate-400 cursor-not-allowed'
+                        : 'bg-[#2457D6] hover:bg-[#1D46B8] shadow-xs'
+                    }`}
+                  >
+                    {scanningWaybill ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Scanning Waybill...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Camera className="w-4 h-4" />
+                        <span>Scan Waybill</span>
+                      </>
+                    )}
+                  </button>
+                  <input
+                    ref={scanInputRef}
+                    type="file"
+                    accept="image/*"
+                    disabled={scanningWaybill}
+                    onChange={handleScanWaybillUpload}
+                    className="hidden"
+                  />
 
                   {scanError && (
                     <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">

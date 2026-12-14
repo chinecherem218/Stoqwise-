@@ -36,11 +36,12 @@ val hasReleaseSigningConfig = !releaseStoreFilePath.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank() &&
     file(releaseStoreFilePath).exists()
 
-val isCiReleaseBuild = System.getenv("CI")?.equals("true", ignoreCase = true) == true &&
-    gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+val isReleaseBuildRequested = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true)
+}
 
-if (isCiReleaseBuild && !hasReleaseSigningConfig) {
-    throw org.gradle.api.GradleException("Missing release signing configuration in CI. Ensure ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD are set.")
+if (isReleaseBuildRequested && !hasReleaseSigningConfig) {
+    throw org.gradle.api.GradleException("Missing release signing configuration. Android 11+ requires v2/v3 signed release APKs. Configure keystore.properties or ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD.")
 }
 
 android {
@@ -54,6 +55,10 @@ android {
         targetSdk = 35
         versionCode = releaseVersionCode
         versionName = releaseVersionName
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

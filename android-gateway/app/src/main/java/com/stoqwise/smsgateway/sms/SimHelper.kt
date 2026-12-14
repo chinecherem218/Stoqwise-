@@ -84,7 +84,11 @@ object SimHelper {
                     ""
                 }
             } else {
-                info.number ?: ""
+                try {
+                    info.number ?: ""
+                } catch (_: SecurityException) {
+                    ""
+                }
             }
             val masked = if (rawNum.length >= 4) "••••${rawNum.takeLast(4)}" else null
             SimSlotInfo(
