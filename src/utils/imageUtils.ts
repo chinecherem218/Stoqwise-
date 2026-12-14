@@ -4,6 +4,34 @@
  * JPEG data URLs (~40-120KB) before form submission, dramatically accelerating
  * consignment registration, PDF receipt generation, and storage.
  */
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to read image file'));
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function fitDimensions(width: number, height: number, maxDimension: number) {
+  if (width <= maxDimension && height <= maxDimension) {
+    return { width: Math.max(1, width), height: Math.max(1, height) };
+  }
+  if (width >= height) {
+    return {
+      width: maxDimension,
+      height: Math.max(1, Math.round((height * maxDimension) / width)),
+    };
+  }
+  return {
+    width: Math.max(1, Math.round((width * maxDimension) / height)),
+    height: maxDimension,
+  };
+}
+
 export async function compressImageFile(
   file: File,
   maxDimension: number = 1000,
@@ -11,15 +39,30 @@ export async function compressImageFile(
 ): Promise<string> {
   // For very small files (<100KB), read directly without canvas overhead
   if (file.size > 0 && file.size <= 100 * 1024 && !file.type.includes('heic')) {
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') resolve(reader.result);
-        else reject(new Error('Failed to read image file'));
-      };
-      reader.onerror = () => reject(new Error('Failed to read image file'));
-      reader.readAsDataURL(file);
-    });
+    return readFileAsDataUrl(file);
+  }
+
+  if (typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(file);
+      const { width, height } = fitDimensions(bitmap.width, bitmap.height, maxDimension);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Canvas 2D context unavailable');
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'medium';
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      return canvas.toDataURL('image/jpeg', quality);
+    } catch {
+      // Fall through to Image fallback
+    } finally {
+      bitmap?.close();
+    }
   }
 
   return await new Promise<string>((resolve) => {
@@ -28,42 +71,33 @@ export async function compressImageFile(
 
     img.onload = () => {
       try {
-        let { width, height } = img;
-        if (width > maxDimension || height > maxDimension) {
-          if (width >= height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-
+        const { width, height } = fitDimensions(img.width, img.height, maxDimension);
         const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, width);
-        canvas.height = Math.max(1, height);
+        canvas.width = width;
+        canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           throw new Error('Canvas 2D context unavailable');
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'medium';
+        ctx.drawImage(img, 0, 0, width, height);
         const compressed = canvas.toDataURL('image/jpeg', quality);
         URL.revokeObjectURL(objectUrl);
         resolve(compressed);
       } catch {
         URL.revokeObjectURL(objectUrl);
-        // Fallback to raw FileReader if canvas encoding fails
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-        reader.readAsDataURL(file);
+        readFileAsDataUrl(file)
+          .then(resolve)
+          .catch(() => resolve(''));
       }
     };
 
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-      reader.readAsDataURL(file);
+      readFileAsDataUrl(file)
+        .then(resolve)
+        .catch(() => resolve(''));
     };
 
     img.src = objectUrl;

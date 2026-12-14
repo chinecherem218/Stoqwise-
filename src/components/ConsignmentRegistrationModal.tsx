@@ -151,12 +151,30 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   const pendingScrollRestoreRef = useRef<boolean>(false);
   const mediaHydratedRef = useRef<boolean>(false);
   const submittingRef = useRef<boolean>(false);
+  const scanInFlightRef = useRef<boolean>(false);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const waybillScanCacheRef = useRef<Map<string, any>>(new Map());
 
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const parcelCameraInputRef = useRef<HTMLInputElement | null>(null);
   const parcelGalleryInputRef = useRef<HTMLInputElement | null>(null);
   const damageCameraInputRef = useRef<HTMLInputElement | null>(null);
   const damageGalleryInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen && scanAbortRef.current) {
+      scanAbortRef.current.abort();
+      scanAbortRef.current = null;
+      scanInFlightRef.current = false;
+      setScanningWaybill(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      scanAbortRef.current?.abort();
+    };
+  }, []);
 
   const persistFieldsNow = useCallback(
     (scrollOverride?: number) => {
@@ -510,23 +528,83 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     }
   };
 
+  const applyScannedWaybillData = (data: any) => {
+    const ext = data.extracted || {};
+    if (ext.senderName) setSenderName(String(ext.senderName));
+    if (ext.senderPhone) setSenderPhone(String(ext.senderPhone));
+    if (ext.receiverName) setReceiverName(String(ext.receiverName));
+    if (ext.receiverPhone) setReceiverPhone(String(ext.receiverPhone));
+    if (ext.fromCity) setFromCity(String(ext.fromCity));
+    if (ext.toCity) setToCity(String(ext.toCity));
+    if (ext.driverName) setDriverName(String(ext.driverName));
+    if (ext.driverPhone) setDriverPhone(String(ext.driverPhone));
+    if (ext.vehicleNumber) setVehicleNumber(String(ext.vehicleNumber).toUpperCase());
+    if (typeof ext.parcelCount === 'number' && ext.parcelCount >= 1) {
+      setParcelCount(Math.floor(ext.parcelCount));
+    }
+    if (typeof ext.description === 'string' && ext.description.trim()) {
+      setDescription(ext.description.trim());
+    } else {
+      setDescription('');
+    }
+    if (ext.waybillPaymentStatus === 'paid' || ext.waybillPaymentStatus === 'not_paid') {
+      setWaybillPaymentStatus(ext.waybillPaymentStatus);
+    }
+    if (ext.waybillPrice !== null && ext.waybillPrice !== undefined && !isNaN(Number(ext.waybillPrice))) {
+      setWaybillPrice(String(ext.waybillPrice));
+    }
+    if (ext.storekeepingPaymentStatus === 'paid' || ext.storekeepingPaymentStatus === 'not_paid') {
+      setStorekeepingPaymentStatus(ext.storekeepingPaymentStatus);
+    }
+    if (
+      ext.storekeepingPrice !== null &&
+      ext.storekeepingPrice !== undefined &&
+      !isNaN(Number(ext.storekeepingPrice))
+    ) {
+      setStorekeepingPrice(String(ext.storekeepingPrice));
+    }
+
+    setUncertainFields(Array.isArray(data.uncertainFields) ? data.uncertainFields : []);
+    setScanWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+  };
+
   const handleScanWaybillUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !user) return;
+    if (!file || !user || scanInFlightRef.current) return;
     if (scrollContainerRef.current) {
       savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
     }
 
+    const fileCacheKey = `${user.companyId}:${file.name}:${file.size}:${file.lastModified}`;
+    const cachedByFile = waybillScanCacheRef.current.get(fileCacheKey);
+    if (cachedByFile) {
+      setScanError(null);
+      applyScannedWaybillData(cachedByFile);
+      return;
+    }
+
+    scanInFlightRef.current = true;
     setScanningWaybill(true);
     setScanError(null);
     setScanWarnings([]);
     setUncertainFields([]);
 
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 16000);
+
     try {
-      const compressedDataUrl = await compressImageFile(file, 1400, 0.85);
+      const compressedDataUrl = await compressImageFile(file, 1024, 0.76);
       if (!compressedDataUrl) {
         throw new Error('Could not read the uploaded waybill image.');
+      }
+
+      const payloadSig = `${user.companyId}:${compressedDataUrl.length}:${compressedDataUrl.slice(0, 96)}:${compressedDataUrl.slice(-96)}`;
+      const cachedByPayload = waybillScanCacheRef.current.get(payloadSig);
+      if (cachedByPayload) {
+        applyScannedWaybillData(cachedByPayload);
+        return;
       }
 
       const res = await fetch('/api/ai/scan-waybill', {
@@ -536,6 +614,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
           'x-user-id': user.id,
           'x-company-id': user.companyId,
         },
+        signal: controller.signal,
         body: JSON.stringify({
           imageDataUrl: compressedDataUrl,
           mimeType: 'image/jpeg',
@@ -547,46 +626,26 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
         throw new Error(data.error || 'Waybill scan failed.');
       }
 
-      const ext = data.extracted || {};
-      if (ext.senderName) setSenderName(String(ext.senderName));
-      if (ext.senderPhone) setSenderPhone(String(ext.senderPhone));
-      if (ext.receiverName) setReceiverName(String(ext.receiverName));
-      if (ext.receiverPhone) setReceiverPhone(String(ext.receiverPhone));
-      if (ext.fromCity) setFromCity(String(ext.fromCity));
-      if (ext.toCity) setToCity(String(ext.toCity));
-      if (ext.driverName) setDriverName(String(ext.driverName));
-      if (ext.driverPhone) setDriverPhone(String(ext.driverPhone));
-      if (ext.vehicleNumber) setVehicleNumber(String(ext.vehicleNumber).toUpperCase());
-      if (typeof ext.parcelCount === 'number' && ext.parcelCount >= 1) {
-        setParcelCount(Math.floor(ext.parcelCount));
+      if (waybillScanCacheRef.current.size >= 10) {
+        const oldestKey = waybillScanCacheRef.current.keys().next().value;
+        if (oldestKey) waybillScanCacheRef.current.delete(oldestKey);
       }
-      if (typeof ext.description === 'string' && ext.description.trim()) {
-        setDescription(ext.description.trim());
-      } else {
-        setDescription('');
-      }
-      if (ext.waybillPaymentStatus === 'paid' || ext.waybillPaymentStatus === 'not_paid') {
-        setWaybillPaymentStatus(ext.waybillPaymentStatus);
-      }
-      if (ext.waybillPrice !== null && ext.waybillPrice !== undefined && !isNaN(Number(ext.waybillPrice))) {
-        setWaybillPrice(String(ext.waybillPrice));
-      }
-      if (ext.storekeepingPaymentStatus === 'paid' || ext.storekeepingPaymentStatus === 'not_paid') {
-        setStorekeepingPaymentStatus(ext.storekeepingPaymentStatus);
-      }
-      if (
-        ext.storekeepingPrice !== null &&
-        ext.storekeepingPrice !== undefined &&
-        !isNaN(Number(ext.storekeepingPrice))
-      ) {
-        setStorekeepingPrice(String(ext.storekeepingPrice));
-      }
+      waybillScanCacheRef.current.set(fileCacheKey, data);
+      waybillScanCacheRef.current.set(payloadSig, data);
 
-      setUncertainFields(Array.isArray(data.uncertainFields) ? data.uncertainFields : []);
-      setScanWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+      applyScannedWaybillData(data);
     } catch (err: any) {
-      setScanError(err?.message || 'Unable to scan waybill image.');
+      if (err?.name === 'AbortError') {
+        setScanError('Waybill scan timed out. Please try a clearer photo or enter fields manually.');
+      } else {
+        setScanError(err?.message || 'Unable to scan waybill image.');
+      }
     } finally {
+      window.clearTimeout(timeoutId);
+      if (scanAbortRef.current === controller) {
+        scanAbortRef.current = null;
+      }
+      scanInFlightRef.current = false;
       setScanningWaybill(false);
     }
   };

@@ -23,7 +23,6 @@ import { ConsignmentDetailModal } from './components/ConsignmentDetailModal';
 import { CollectionModal } from './components/CollectionModal';
 import { DamageReportModal } from './components/DamageReportModal';
 import { WhatsAppMessageModal } from './components/WhatsAppMessageModal';
-import { ScanWaybillLensModal } from './components/ScanWaybillLensModal';
 import { NotificationsView } from './components/NotificationsView';
 import { Footer } from './components/Footer';
 import { TermsOfServiceView } from './components/TermsOfServiceView';
@@ -80,7 +79,6 @@ const MainLayout: React.FC = () => {
   const [isCollectionModalOpen, setIsCollectionModalOpen] = useState(false);
   const [isDamageModalOpen, setIsDamageModalOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
-  const [isScanWaybillOpen, setIsScanWaybillOpen] = useState(false);
 
   const [portalInitialCode, setPortalInitialCode] = useState<string>('');
   const [initialReferralCode, setInitialReferralCode] = useState<string>('');
@@ -383,7 +381,6 @@ const MainLayout: React.FC = () => {
           currentTab={currentTab}
           onSelectTab={setCurrentTab}
           onOpenRegisterModal={() => setIsRegisterModalOpen(true)}
-          onOpenScanWaybill={() => setIsScanWaybillOpen(true)}
           onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
           isMobileOpen={isMobileMenuOpen}
           onCloseMobile={() => setIsMobileMenuOpen(false)}
@@ -432,7 +429,6 @@ const MainLayout: React.FC = () => {
             {currentTab === 'dashboard' && (
             <DashboardView
               onOpenRegister={() => setIsRegisterModalOpen(true)}
-              onOpenScanWaybill={() => setIsScanWaybillOpen(true)}
               onSelectConsignment={handleInspectConsignment}
               onNavigateToTab={(tab) => setCurrentTab(tab)}
               selectedBranchId={selectedBranchId}
@@ -445,7 +441,6 @@ const MainLayout: React.FC = () => {
               selectedBranchId={selectedBranchId}
               onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
               onOpenWhatsApp={handleOpenWhatsApp}
-              onOpenScanWaybill={() => setIsScanWaybillOpen(true)}
             />
           )}
 
@@ -453,7 +448,6 @@ const MainLayout: React.FC = () => {
             <ConsignmentListView
               onSelectConsignment={handleInspectConsignment}
               onOpenRegister={() => setIsRegisterModalOpen(true)}
-              onOpenScanWaybill={() => setIsScanWaybillOpen(true)}
               selectedBranchId={selectedBranchId}
               onNavigateToBilling={() => setCurrentTab('billing')}
             />
@@ -462,7 +456,6 @@ const MainLayout: React.FC = () => {
           {currentTab === 'search' && (
             <SearchFilterView
               onSelectConsignment={handleInspectConsignment}
-              onOpenScanWaybill={() => setIsScanWaybillOpen(true)}
             />
           )}
 
@@ -566,12 +559,6 @@ const MainLayout: React.FC = () => {
         consignment={selectedConsignment}
         isOpen={isDamageModalOpen}
         onClose={() => setIsDamageModalOpen(false)}
-      />
-
-      <ScanWaybillLensModal
-        isOpen={isScanWaybillOpen}
-        onClose={() => setIsScanWaybillOpen(false)}
-        onOpenConsignment={handleInspectConsignment}
       />
 
       {/* Mandatory Policy Acceptance Modal for Existing Users / Updated Policies */}

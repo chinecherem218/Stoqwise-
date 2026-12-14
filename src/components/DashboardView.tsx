@@ -21,13 +21,11 @@ import {
   Banknote,
   PackageCheck,
   Warehouse,
-  ScanSearch,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
 
 interface DashboardViewProps {
   onOpenRegister: () => void;
-  onOpenScanWaybill?: () => void;
   onSelectConsignment: (consignment: Consignment) => void;
   onNavigateToTab: (tab: any) => void;
   selectedBranchId: string;
@@ -70,7 +68,6 @@ const renderStatusIndicator = (status: string) => {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenRegister,
-  onOpenScanWaybill,
   onSelectConsignment,
   onNavigateToTab,
   selectedBranchId,
@@ -400,17 +397,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Plus className="w-3.5 h-3.5" />
                 </span>
                 <span>Intake Parcel</span>
-              </button>
-            )}
-
-            {onOpenScanWaybill && (
-              <button
-                type="button"
-                onClick={onOpenScanWaybill}
-                className="inline-flex items-center gap-2 bg-white hover:bg-[#EEF4FF] text-[#101C36] px-4 h-11 rounded-xl font-bold text-sm transition-colors whitespace-nowrap cursor-pointer shadow-sm"
-              >
-                <ScanSearch className="w-4 h-4 text-[#2457D6]" />
-                <span>Scan Waybill</span>
               </button>
             )}
 
