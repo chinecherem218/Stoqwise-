@@ -1139,39 +1139,42 @@ app.post('/api/consignments', requireAuth, requireActiveSubscription, async (req
         ? Number(storekeepingPrice)
         : undefined;
 
-    const result = await stoqwiseDb.createConsignment({
-      companyId: user.companyId,
-      fromCity: fromCity ? String(fromCity).trim() : undefined,
-      toCity: toCity ? String(toCity).trim() : undefined,
-      senderName: senderName ? senderName.trim() : 'Walk-in Consignor',
-      senderPhone: senderPhone ? senderPhone.trim() : '',
-      receiverName: receiverName ? receiverName.trim() : 'Unspecified Receiver',
-      receiverPhone: receiverPhone ? receiverPhone.trim() : '',
-      driverName: driverName ? String(driverName).trim() : '',
-      driverPhone: driverPhone ? String(driverPhone).trim() : '',
-      vehicleNumber: vehicleNumber ? String(vehicleNumber).trim().toUpperCase() : '',
-      branchId: targetBranch,
-      originBranchId: originBranchId || targetBranch,
-      destinationBranchId: destinationBranchId || undefined,
-      departmentId: departmentId || user.departmentId,
-      registeredByUserId: user.id,
-      registeredByName: user.fullName,
-      parcelCount: Math.max(1, parseInt(parcelCount, 10) || 1),
-      storageLocation: storageLocation ? storageLocation.trim() : 'Storehouse Floor',
-      description: description || '',
-      photos: photos || [],
-      customCode,
-      isDamaged: !!isDamaged,
-      damageNotes: damageNotes || '',
-      damagePhotos: damagePhotos || [],
-      status: isDamaged ? 'damaged' : 'in_storage',
-      receivedAt: receivedAt || new Date().toISOString(),
-      waybillPaymentStatus: validWaybillStatus,
-      waybillPrice: parsedWaybillPrice,
-      storekeepingPaymentStatus: validStorekeepingStatus,
-      storekeepingPrice: parsedStorekeepingPrice,
-      saveDriverToFleet: saveDriverToFleet !== false,
-    });
+    const clientOpId = typeof req.body?.clientOpId === 'string' ? req.body.clientOpId.trim().slice(0, 120) : '';
+    const result = await runIdempotentConsignmentCreate(user.companyId, clientOpId, () =>
+      stoqwiseDb.createConsignment({
+        companyId: user.companyId,
+        fromCity: fromCity ? String(fromCity).trim() : undefined,
+        toCity: toCity ? String(toCity).trim() : undefined,
+        senderName: senderName ? senderName.trim() : 'Walk-in Consignor',
+        senderPhone: senderPhone ? senderPhone.trim() : '',
+        receiverName: receiverName ? receiverName.trim() : 'Unspecified Receiver',
+        receiverPhone: receiverPhone ? receiverPhone.trim() : '',
+        driverName: driverName ? String(driverName).trim() : '',
+        driverPhone: driverPhone ? String(driverPhone).trim() : '',
+        vehicleNumber: vehicleNumber ? String(vehicleNumber).trim().toUpperCase() : '',
+        branchId: targetBranch,
+        originBranchId: originBranchId || targetBranch,
+        destinationBranchId: destinationBranchId || undefined,
+        departmentId: departmentId || user.departmentId,
+        registeredByUserId: user.id,
+        registeredByName: user.fullName,
+        parcelCount: Math.max(1, parseInt(parcelCount, 10) || 1),
+        storageLocation: storageLocation ? storageLocation.trim() : 'Storehouse Floor',
+        description: description || '',
+        photos: photos || [],
+        customCode,
+        isDamaged: !!isDamaged,
+        damageNotes: damageNotes || '',
+        damagePhotos: damagePhotos || [],
+        status: isDamaged ? 'damaged' : 'in_storage',
+        receivedAt: receivedAt || new Date().toISOString(),
+        waybillPaymentStatus: validWaybillStatus,
+        waybillPrice: parsedWaybillPrice,
+        storekeepingPaymentStatus: validStorekeepingStatus,
+        storekeepingPrice: parsedStorekeepingPrice,
+        saveDriverToFleet: saveDriverToFleet !== false,
+      })
+    );
 
     if (!result.success) {
       return res.status(400).json({ error: result.error });
@@ -1518,6 +1521,56 @@ app.get('/api/reports/daily-summary', requireAuth, async (req: Request, res: Res
 // AI WAYBILL SCANNER (GEMINI VISION)
 // ==========================================
 
+const CONSIGNMENT_IDEMPOTENCY_TTL_MS = 15 * 60 * 1000;
+type ConsignmentCreateResult = Awaited<ReturnType<typeof stoqwiseDb.createConsignment>>;
+const consignmentIdempotencyDone = new Map<string, { expiresAt: number; result: ConsignmentCreateResult }>();
+const consignmentIdempotencyInFlight = new Map<string, Promise<ConsignmentCreateResult>>();
+
+async function runIdempotentConsignmentCreate(
+  companyId: string,
+  clientOpId: string | undefined,
+  factory: () => Promise<ConsignmentCreateResult>
+): Promise<ConsignmentCreateResult> {
+  const cleanOpId = (clientOpId || '').trim();
+  if (!cleanOpId) {
+    return factory();
+  }
+  const cacheKey = `${companyId}:${cleanOpId}`;
+  const now = Date.now();
+  const cached = consignmentIdempotencyDone.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.result;
+  }
+  if (cached) {
+    consignmentIdempotencyDone.delete(cacheKey);
+  }
+  const existingFlight = consignmentIdempotencyInFlight.get(cacheKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const promise = factory()
+    .then((result) => {
+      if (result.success) {
+        if (consignmentIdempotencyDone.size >= 500) {
+          const oldest = consignmentIdempotencyDone.keys().next().value;
+          if (oldest) consignmentIdempotencyDone.delete(oldest);
+        }
+        consignmentIdempotencyDone.set(cacheKey, {
+          expiresAt: Date.now() + CONSIGNMENT_IDEMPOTENCY_TTL_MS,
+          result,
+        });
+      }
+      return result;
+    })
+    .finally(() => {
+      consignmentIdempotencyInFlight.delete(cacheKey);
+    });
+
+  consignmentIdempotencyInFlight.set(cacheKey, promise);
+  return promise;
+}
+
 const geminiClientCache = new Map<string, GoogleGenAI>();
 
 function createGeminiClient(apiKey: string): GoogleGenAI {
@@ -1537,6 +1590,11 @@ function createGeminiClient(apiKey: string): GoogleGenAI {
   }
   geminiClientCache.set(apiKey, client);
   return client;
+}
+
+const configuredGeminiKey = (process.env.GEMINI_API_KEY || '').trim();
+if (configuredGeminiKey) {
+  createGeminiClient(configuredGeminiKey);
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
@@ -1680,7 +1738,8 @@ Rules:
             thinkingConfig: { thinkingLevel },
             responseMimeType: 'application/json',
             responseSchema,
-            maxOutputTokens: 512,
+            temperature: 0,
+            maxOutputTokens: 420,
           },
         }),
         timeoutMs,
@@ -1797,35 +1856,40 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
               ? payload.storekeepingPaymentStatus
               : undefined;
 
-          const createRes = await stoqwiseDb.createConsignment({
-            ...payload,
-            companyId: user.companyId,
-            branchId: payload?.branchId || user.branchId || '',
-            originBranchId: payload?.originBranchId || payload?.branchId || user.branchId || undefined,
-            registeredByUserId: user.id,
-            registeredByName: user.fullName,
-            driverName: payload?.driverName ? String(payload.driverName).trim() : '',
-            driverPhone: payload?.driverPhone ? String(payload.driverPhone).trim() : '',
-            vehicleNumber: payload?.vehicleNumber ? String(payload.vehicleNumber).trim().toUpperCase() : '',
-            waybillPaymentStatus: validWaybillStatus,
-            waybillPrice:
-              validWaybillStatus &&
-              payload?.waybillPrice !== undefined &&
-              payload?.waybillPrice !== null &&
-              payload?.waybillPrice !== '' &&
-              !isNaN(Number(payload.waybillPrice))
-                ? Number(payload.waybillPrice)
-                : undefined,
-            storekeepingPaymentStatus: validStorekeepingStatus,
-            storekeepingPrice:
-              validStorekeepingStatus &&
-              payload?.storekeepingPrice !== undefined &&
-              payload?.storekeepingPrice !== null &&
-              payload?.storekeepingPrice !== '' &&
-              !isNaN(Number(payload.storekeepingPrice))
-                ? Number(payload.storekeepingPrice)
-                : undefined,
-          });
+          const createRes = await runIdempotentConsignmentCreate(
+            user.companyId,
+            typeof clientOpId === 'string' ? clientOpId : undefined,
+            () =>
+              stoqwiseDb.createConsignment({
+                ...payload,
+                companyId: user.companyId,
+                branchId: payload?.branchId || user.branchId || '',
+                originBranchId: payload?.originBranchId || payload?.branchId || user.branchId || undefined,
+                registeredByUserId: user.id,
+                registeredByName: user.fullName,
+                driverName: payload?.driverName ? String(payload.driverName).trim() : '',
+                driverPhone: payload?.driverPhone ? String(payload.driverPhone).trim() : '',
+                vehicleNumber: payload?.vehicleNumber ? String(payload.vehicleNumber).trim().toUpperCase() : '',
+                waybillPaymentStatus: validWaybillStatus,
+                waybillPrice:
+                  validWaybillStatus &&
+                  payload?.waybillPrice !== undefined &&
+                  payload?.waybillPrice !== null &&
+                  payload?.waybillPrice !== '' &&
+                  !isNaN(Number(payload.waybillPrice))
+                    ? Number(payload.waybillPrice)
+                    : undefined,
+                storekeepingPaymentStatus: validStorekeepingStatus,
+                storekeepingPrice:
+                  validStorekeepingStatus &&
+                  payload?.storekeepingPrice !== undefined &&
+                  payload?.storekeepingPrice !== null &&
+                  payload?.storekeepingPrice !== '' &&
+                  !isNaN(Number(payload.storekeepingPrice))
+                    ? Number(payload.storekeepingPrice)
+                    : undefined,
+              })
+          );
 
           if (createRes.success && createRes.consignment) {
             const tempIds = [payload?.localId, payload?.tempId, op.id].filter(Boolean).map(String);

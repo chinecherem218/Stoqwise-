@@ -2642,7 +2642,6 @@ export const stoqwiseDb = {
           vehiclePromise,
         ]);
         savedConsignment = saved;
-        await insertAuditPromise(code);
       } catch (insertErr: any) {
         // Retry once if auto-generated code collided under concurrent load
         if (!customCode && insertErr?.code === '23505') {
@@ -2653,19 +2652,27 @@ export const stoqwiseDb = {
             vehiclePromise,
           ]);
           savedConsignment = saved;
-          await insertAuditPromise(code);
         } else {
           throw insertErr;
         }
       }
 
       const mappedConsignment = mapConsignment(savedConsignment);
-      await smsEngine.handleParcelLifecycleEvent({
-        companyId: data.companyId,
-        consignment: mappedConsignment,
-        eventType: 'registration',
-        idempotencyKey: `registration:${mappedConsignment.id}`,
-        overrideBranchId: resolvedBranchId,
+      void Promise.allSettled([
+        insertAuditPromise(code),
+        smsEngine.handleParcelLifecycleEvent({
+          companyId: data.companyId,
+          consignment: mappedConsignment,
+          eventType: 'registration',
+          idempotencyKey: `registration:${mappedConsignment.id}`,
+          overrideBranchId: resolvedBranchId,
+        }),
+      ]).then((settled) => {
+        for (const outcome of settled) {
+          if (outcome.status === 'rejected') {
+            console.error('Background consignment post-registration task failed:', outcome.reason);
+          }
+        }
       });
 
       return {

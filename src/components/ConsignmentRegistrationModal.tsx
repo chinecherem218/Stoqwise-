@@ -136,12 +136,14 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
 
   const [scanningWaybill, setScanningWaybill] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanSuccessSummary, setScanSuccessSummary] = useState<string | null>(null);
   const [scanWarnings, setScanWarnings] = useState<string[]>([]);
   const [uncertainFields, setUncertainFields] = useState<string[]>([]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successCode, setSuccessCode] = useState<string | null>(null);
+  const [savedOffline, setSavedOffline] = useState(false);
   const [registeredRecord, setRegisteredRecord] = useState<Consignment | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -154,6 +156,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   const scanInFlightRef = useRef<boolean>(false);
   const scanAbortRef = useRef<AbortController | null>(null);
   const waybillScanCacheRef = useRef<Map<string, any>>(new Map());
+  const pendingClientOpIdRef = useRef<string>(`op_cng_${Date.now()}_${Math.floor(Math.random() * 10000)}`);
 
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const parcelCameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -245,7 +248,9 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   }, []);
 
   const resetFormState = useCallback(() => {
+    pendingClientOpIdRef.current = `op_cng_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
     setSuccessCode(null);
+    setSavedOffline(false);
     setRegisteredRecord(null);
     setError(null);
     setSenderName('');
@@ -274,6 +279,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     setStorekeepingPaymentStatus('');
     setStorekeepingPrice('');
     setScanError(null);
+    setScanSuccessSummary(null);
     setScanWarnings([]);
     setUncertainFields([]);
     savedScrollTopRef.current = 0;
@@ -528,7 +534,47 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     }
   };
 
-  const applyScannedWaybillData = (data: any) => {
+  const readSessionScanCache = (key: string) => {
+    const inMem = waybillScanCacheRef.current.get(key);
+    if (inMem) return inMem;
+    try {
+      const stored = readSessionJson<Record<string, any>>('stoqwise_waybill_scan_cache_v1');
+      if (stored && stored[key]) {
+        waybillScanCacheRef.current.set(key, stored[key]);
+        return stored[key];
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  };
+
+  const writeSessionScanCache = (keys: string[], value: any) => {
+    for (const k of keys) {
+      if (waybillScanCacheRef.current.size >= 10) {
+        const oldestKey = waybillScanCacheRef.current.keys().next().value;
+        if (oldestKey) waybillScanCacheRef.current.delete(oldestKey);
+      }
+      waybillScanCacheRef.current.set(k, value);
+    }
+    try {
+      const existing = readSessionJson<Record<string, any>>('stoqwise_waybill_scan_cache_v1') || {};
+      for (const k of keys) {
+        existing[k] = value;
+      }
+      const allKeys = Object.keys(existing);
+      if (allKeys.length > 6) {
+        for (const dropKey of allKeys.slice(0, allKeys.length - 6)) {
+          delete existing[dropKey];
+        }
+      }
+      writeSessionJson('stoqwise_waybill_scan_cache_v1', existing);
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const applyScannedWaybillData = (data: any, elapsedMs?: number, fromCache?: boolean) => {
     const ext = data.extracted || {};
     if (ext.senderName) setSenderName(String(ext.senderName));
     if (ext.senderPhone) setSenderPhone(String(ext.senderPhone));
@@ -566,6 +612,14 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
 
     setUncertainFields(Array.isArray(data.uncertainFields) ? data.uncertainFields : []);
     setScanWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+
+    if (fromCache) {
+      setScanSuccessSummary('Loaded instant cached scan — review fields below and save.');
+    } else if (typeof elapsedMs === 'number') {
+      setScanSuccessSummary(`Waybill scanned in ${(elapsedMs / 1000).toFixed(1)}s — review fields below and save.`);
+    } else {
+      setScanSuccessSummary('Waybill scanned — review fields below and save.');
+    }
   };
 
   const handleScanWaybillUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -576,34 +630,36 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
       savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
     }
 
+    const scanStart = performance.now();
     const fileCacheKey = `${user.companyId}:${file.name}:${file.size}:${file.lastModified}`;
-    const cachedByFile = waybillScanCacheRef.current.get(fileCacheKey);
+    const cachedByFile = readSessionScanCache(fileCacheKey);
     if (cachedByFile) {
       setScanError(null);
-      applyScannedWaybillData(cachedByFile);
+      applyScannedWaybillData(cachedByFile, performance.now() - scanStart, true);
       return;
     }
 
     scanInFlightRef.current = true;
     setScanningWaybill(true);
     setScanError(null);
+    setScanSuccessSummary(null);
     setScanWarnings([]);
     setUncertainFields([]);
 
     const controller = new AbortController();
     scanAbortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), 16000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 10000);
 
     try {
-      const compressedDataUrl = await compressImageFile(file, 1024, 0.76);
+      const compressedDataUrl = await compressImageFile(file, 960, 0.75);
       if (!compressedDataUrl) {
         throw new Error('Could not read the uploaded waybill image.');
       }
 
       const payloadSig = `${user.companyId}:${compressedDataUrl.length}:${compressedDataUrl.slice(0, 96)}:${compressedDataUrl.slice(-96)}`;
-      const cachedByPayload = waybillScanCacheRef.current.get(payloadSig);
+      const cachedByPayload = readSessionScanCache(payloadSig);
       if (cachedByPayload) {
-        applyScannedWaybillData(cachedByPayload);
+        applyScannedWaybillData(cachedByPayload, performance.now() - scanStart, true);
         return;
       }
 
@@ -626,17 +682,11 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
         throw new Error(data.error || 'Waybill scan failed.');
       }
 
-      if (waybillScanCacheRef.current.size >= 10) {
-        const oldestKey = waybillScanCacheRef.current.keys().next().value;
-        if (oldestKey) waybillScanCacheRef.current.delete(oldestKey);
-      }
-      waybillScanCacheRef.current.set(fileCacheKey, data);
-      waybillScanCacheRef.current.set(payloadSig, data);
-
-      applyScannedWaybillData(data);
+      writeSessionScanCache([fileCacheKey, payloadSig], data);
+      applyScannedWaybillData(data, performance.now() - scanStart, false);
     } catch (err: any) {
       if (err?.name === 'AbortError') {
-        setScanError('Waybill scan timed out. Please try a clearer photo or enter fields manually.');
+        setScanError('Slow network detected — waybill scan timed out. Please retry or enter fields manually (you can still save offline).');
       } else {
         setScanError(err?.message || 'Unable to scan waybill image.');
       }
@@ -704,6 +754,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
         storekeepingPaymentStatus: storekeepingPaymentStatus || undefined,
         storekeepingPrice: storekeepingPaymentStatus && storekeepingPrice.trim() ? Number(storekeepingPrice) : undefined,
         saveDriverToFleet: driverLookupStatus === 'matched' ? true : saveDriverToFleet,
+        clientOpId: pendingClientOpIdRef.current,
       };
 
       const result = await registerConsignment(payload);
@@ -713,7 +764,9 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
         return;
       }
 
+      pendingClientOpIdRef.current = `op_cng_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
       clearPersistedDraft();
+      setSavedOffline(Boolean(result.offlineQueued));
       setSuccessCode(result.consignment?.code || 'ALLOCATED');
       setRegisteredRecord(result.consignment || null);
       if (onSuccess) onSuccess();
@@ -790,7 +843,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                 </span>
               </div>
 
-              {!isOnline && (
+              {(!isOnline || savedOffline || successCode.startsWith('TEMP-')) && (
                 <div className="bg-amber-50 text-amber-800 border border-amber-200 p-3.5 rounded-xl text-xs max-w-md mx-auto">
                   <p className="font-semibold">Saved Offline</p>
                   <p className="mt-0.5">
@@ -892,6 +945,13 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                     <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
                       <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
                       <span>{scanError}</span>
+                    </div>
+                  )}
+
+                  {scanSuccessSummary && !scanError && (
+                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>{scanSuccessSummary}</span>
                     </div>
                   )}
 

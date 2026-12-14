@@ -25,7 +25,7 @@ interface SyncContextType {
   vehicles: Vehicle[];
   refreshData: () => Promise<void>;
   triggerSync: () => Promise<void>;
-  registerConsignment: (payload: any) => Promise<{ success: boolean; consignment?: Consignment; error?: string }>;
+  registerConsignment: (payload: any) => Promise<{ success: boolean; consignment?: Consignment; error?: string; offlineQueued?: boolean }>;
   recordCollection: (consignmentId: string, payload: any) => Promise<{ success: boolean; error?: string }>;
   recordDamage: (consignmentId: string, payload: any) => Promise<{ success: boolean; error?: string }>;
   updateConsignment: (id: string, updates: any) => Promise<{ success: boolean; error?: string }>;
@@ -292,14 +292,19 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     triggerSyncRef.current = triggerSync;
   }, [triggerSync]);
 
-  // Register consignment (Online or Offline with safe temporary reference)
+  // Register consignment (Online or Offline with duplicate-safe idempotency key)
   const registerConsignment = async (payload: any) => {
     if (!user) return { success: false, error: 'Not authenticated' };
 
-    const clientOpId = `op_cng_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const clientOpId =
+      typeof payload?.clientOpId === 'string' && payload.clientOpId.trim()
+        ? payload.clientOpId.trim()
+        : `op_cng_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 
     if (navigator.onLine) {
       let serverSucceeded = false;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 8500);
       try {
         const res = await fetch('/api/consignments', {
           method: 'POST',
@@ -308,14 +313,18 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
             'x-user-id': user.id,
             'x-company-id': user.companyId,
           },
-          body: JSON.stringify(payload),
+          signal: controller.signal,
+          body: JSON.stringify({ ...payload, clientOpId }),
         });
 
         const data = await res.json();
         if (res.ok && data.success) {
           serverSucceeded = true;
           setConsignments((prev) => {
-            const next = [data.consignment, ...prev];
+            const exists = prev.some((c) => c.id === data.consignment.id);
+            const next = exists
+              ? prev.map((c) => (c.id === data.consignment.id ? data.consignment : c))
+              : [data.consignment, ...prev];
             void upsertCachedConsignment(data.consignment);
             return next;
           });
@@ -340,14 +349,16 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
             });
           }
           setLastSyncTime(new Date().toLocaleTimeString());
-          return { success: true, consignment: data.consignment };
-        } else {
+          return { success: true, consignment: data.consignment, offlineQueued: false };
+        } else if (res.status < 500) {
           return { success: false, error: data.error || 'Registration failed' };
         }
       } catch {
         if (serverSucceeded) {
-          return { success: true };
+          return { success: true, offlineQueued: false };
         }
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     }
 
@@ -406,7 +417,7 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setConsignments(nextConsignments);
     void upsertCachedConsignment(localConsignment);
 
-    return { success: true, consignment: localConsignment };
+    return { success: true, consignment: localConsignment, offlineQueued: true };
   };
 
   // Record Collection (Online or Offline)
