@@ -180,34 +180,96 @@ verify_apk() {
       "Unable to extract Signer #1 SHA-256 certificate digest from apksigner output."
   fi
 
-  # H1. Core archive contents & Android 11 uncompressed resources.arsc check
-  local zip_listing arsc_method
-  zip_listing="$(unzip -lv "$apk_path")"
-  if ! printf '%s\n' "$zip_listing" | awk '{print $NF}' | grep -qx "AndroidManifest.xml"; then
-    fail_check "$label" "$apk_name" "unzip -lv '$apk_path'" "1" "$zip_listing" \
-      "AndroidManifest.xml present" "Missing AndroidManifest.xml" \
-      "Corrupted APK build missing AndroidManifest.xml."
+  # H1. Core archive contents, compiled AXML/DEX/ARSC headers & Android 11 uncompressed resources.arsc check
+  local archive_report="" archive_rc=0 unzip_diag=""
+  set +e
+  unzip_diag="$(unzip -lv "$apk_path" 2>&1)"
+  archive_report="$(python3 - "$apk_path" "$expected_pkg" <<'PY'
+import sys, zipfile
+
+apk_path, expected_pkg = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(apk_path, "r") as zf:
+    infos = {info.filename: info for info in zf.infolist()}
+
+    manifest = infos.get("AndroidManifest.xml")
+    if not manifest or manifest.file_size <= 0:
+        print(f"FAIL|Compiled AndroidManifest.xml present|Missing or empty (entries={len(infos)})|AndroidManifest.xml is missing or empty at the APK archive root.")
+        sys.exit(2)
+    manifest_hdr = zf.read("AndroidManifest.xml")[:4]
+    if manifest_hdr != b"\x03\x00\x08\x00":
+        print(f"FAIL|Compiled binary AXML AndroidManifest.xml|Unexpected header {manifest_hdr!r}|AndroidManifest.xml is not a valid compiled binary Android XML file.")
+        sys.exit(3)
+
+    dex_entries = [name for name in infos if name.startswith("classes") and name.endswith(".dex")]
+    if not dex_entries:
+        print("FAIL|classes*.dex present|No classes*.dex found|APK build is missing compiled DEX bytecode.")
+        sys.exit(4)
+    for dex_name in dex_entries:
+        header = zf.read(dex_name)[:4]
+        if infos[dex_name].file_size <= 32 or header != b"dex\n":
+            print(f"FAIL|Valid DEX magic bytes|{dex_name} invalid header {header!r}|Compiled DEX bytecode in {dex_name} is missing or corrupted.")
+            sys.exit(5)
+
+    arsc = infos.get("resources.arsc")
+    if not arsc or arsc.file_size <= 0:
+        print("FAIL|resources.arsc present|Missing or empty|Compiled Android resource table resources.arsc is missing.")
+        sys.exit(6)
+    arsc_hdr = zf.read("resources.arsc")[:4]
+    if arsc_hdr != b"\x02\x00\x0c\x00":
+        print(f"FAIL|Valid compiled resources.arsc header|Unexpected header {arsc_hdr!r}|resources.arsc is not a valid compiled Android resource table.")
+        sys.exit(7)
+    if arsc.compress_type != zipfile.ZIP_STORED:
+        print(f"FAIL|resources.arsc Method=Stored|compress_type={arsc.compress_type}|Android 11+ requires resources.arsc stored uncompressed and 4-byte aligned.")
+        sys.exit(8)
+
+    pngs = [name for name, info in infos.items() if name.startswith("res/") and name.endswith(".png") and info.file_size > 0]
+    if not pngs:
+        print("FAIL|Compiled PNG branding assets under res/|None|Launcher/branding PNG resources were stripped or omitted.")
+        sys.exit(9)
+
+    if expected_pkg == "com.stoqwise.smsgateway":
+        for abi in ("arm64-v8a", "armeabi-v7a"):
+            for so_name in ("libbarhopper_v3.so", "libimage_processing_util_jni.so"):
+                so_path = f"lib/{abi}/{so_name}"
+                so_info = infos.get(so_path)
+                if not so_info or so_info.file_size <= 0:
+                    print(f"FAIL|Native library {so_path} present|Missing|ML Kit/CameraX native dependency omitted from Gateway APK.")
+                    sys.exit(10)
+                if so_info.compress_type == zipfile.ZIP_STORED:
+                    print(f"FAIL|Deflated compression for {so_path}|Stored|Native library stored uncompressed despite extractNativeLibs=true.")
+                    sys.exit(11)
+        stored_sos = [name for name, info in infos.items() if name.startswith("lib/") and name.endswith(".so") and info.compress_type == zipfile.ZIP_STORED]
+        if stored_sos:
+            print(f"FAIL|All .so libs Deflated|Stored: {','.join(stored_sos)}|Uncompressed native libraries conflict with extractNativeLibs=true.")
+            sys.exit(12)
+
+    print(f"OK|entries={len(infos)}|manifest={manifest.file_size}B(AXML)|dex={','.join(sorted(dex_entries))}|arsc={arsc.file_size}B(Stored)|pngs={len(pngs)}")
+PY
+)"
+  archive_rc=$?
+  set -e
+  if [ "$archive_rc" -ne 0 ]; then
+    local fail_exp fail_act fail_cause
+    IFS='|' read -r _ fail_exp fail_act fail_cause <<< "$archive_report"
+    fail_check "$label" "$apk_name" "zipfile inspect '$apk_path'" "$archive_rc" \
+      "${archive_report}\n--- unzip -lv ---\n${unzip_diag}" \
+      "${fail_exp:-Valid AndroidManifest.xml, classes.dex, resources.arsc}" \
+      "${fail_act:-Archive check failed (exit $archive_rc)}" \
+      "${fail_cause:-APK archive structure verification failed.}"
   fi
-  if ! printf '%s\n' "$zip_listing" | awk '{print $NF}' | grep -Eq '^classes[0-9]*\.dex$'; then
-    fail_check "$label" "$apk_name" "unzip -lv '$apk_path'" "1" "$zip_listing" \
-      "classes*.dex present" "No classes*.dex" \
-      "Corrupted APK build missing compiled DEX bytecode."
-  fi
-  arsc_method="$(printf '%s\n' "$zip_listing" | awk '$NF == "resources.arsc" { print $2; exit }')"
-  echo "resources.arsc compression method ($label): ${arsc_method:-missing}"
-  if [ "$arsc_method" != "Stored" ]; then
-    fail_check "$label" "$apk_name" "unzip -lv '$apk_path' (resources.arsc)" "1" "$arsc_method" \
-      "resources.arsc Method=Stored" "Method=${arsc_method:-missing}" \
-      "Android 11+ (API 30+) requires resources.arsc to be stored uncompressed and 4-byte aligned."
-  fi
+  echo "Archive contents verified ($label): $archive_report"
 
   # B, C, D, E. Inspect manifest metadata independently via apkanalyzer AND aapt2
-  local badging="" badging_rc=0 manifest_tree="" xml_rc=0
+  local badging="" badging_rc=0 manifest_tree="" xml_rc=0 an_manifest="" an_manifest_rc=0 an_summary="" an_summary_rc=0
   set +e
   badging="$("$AAPT2" dump badging "$apk_path" 2>&1)"
   badging_rc=$?
   manifest_tree="$("$AAPT2" dump xmltree "$apk_path" --file AndroidManifest.xml 2>&1)"
   xml_rc=$?
+  an_manifest="$("$APKANALYZER" manifest print "$apk_path" 2>&1)"
+  an_manifest_rc=$?
+  an_summary="$("$APKANALYZER" apk summary "$apk_path" 2>&1)"
+  an_summary_rc=$?
   set -e
   badging="$(printf '%s' "$badging" | tr -d '\r')"
   manifest_tree="$(printf '%s' "$manifest_tree" | tr -d '\r')"
@@ -221,6 +283,14 @@ verify_apk() {
     fail_check "$label" "$apk_name" "aapt2 dump xmltree '$apk_path' --file AndroidManifest.xml" "$xml_rc" "$manifest_tree" \
       "Non-empty xmltree output (exit 0)" "Failed (exit $xml_rc)" \
       "Binary AndroidManifest.xml xmltree could not be parsed."
+  fi
+  if [ "$an_manifest_rc" -ne 0 ] || ! printf '%s\n' "$an_manifest" | grep -q "<manifest"; then
+    fail_check "$label" "$apk_name" "apkanalyzer manifest print '$apk_path'" "$an_manifest_rc" "$an_manifest" \
+      "Valid decoded <manifest> XML" "Failed (exit $an_manifest_rc)" \
+      "apkanalyzer could not decode AndroidManifest.xml."
+  fi
+  if [ "$an_summary_rc" -eq 0 ] && [ -n "$an_summary" ]; then
+    echo "apkanalyzer summary ($label): $(printf '%s' "$an_summary" | tr '\n' ' ')"
   fi
 
   local an_pkg="" an_ver_code="" an_ver_name="" an_min_sdk="" an_target_sdk=""
@@ -371,13 +441,7 @@ verify_apk() {
       "Gradle targetSdk is not set to API 35."
   fi
 
-  # H2. Branding icons & Gateway native library / Android 11 checks
-  if ! printf '%s\n' "$zip_listing" | awk '{print $NF}' | grep -Eq '^res/.*\.png$'; then
-    fail_check "$label" "$apk_name" "unzip -lv '$apk_path' (res/*.png)" "1" "No PNG icons found under res/" \
-      "Compiled PNG branding assets under res/" "None" \
-      "Launcher/branding PNG resources were stripped or omitted."
-  fi
-
+  # H2. Gateway native ABI & Android 11 extractNativeLibs manifest checks
   if [ "$expected_pkg" = "com.stoqwise.smsgateway" ]; then
     if [[ "$native_line" != *"arm64-v8a"* ]] || [[ "$native_line" != *"armeabi-v7a"* ]]; then
       fail_check "$label" "$apk_name" "aapt2 dump badging (native-code)" "1" "${native_line:-none}" \
@@ -388,30 +452,6 @@ verify_apk() {
       fail_check "$label" "$apk_name" "aapt2 dump xmltree (extractNativeLibs)" "1" "$manifest_tree" \
         "android:extractNativeLibs=true" "Missing or false" \
         "Android 11 native library extraction flag missing in AndroidManifest.xml."
-    fi
-    for abi in arm64-v8a armeabi-v7a; do
-      for so_name in libbarhopper_v3.so libimage_processing_util_jni.so; do
-        local so_path="lib/${abi}/${so_name}"
-        local so_method
-        so_method="$(printf '%s\n' "$zip_listing" | awk -v target="$so_path" '$NF == target { print $2; exit }')"
-        if [ -z "$so_method" ]; then
-          fail_check "$label" "$apk_name" "unzip -lv '$apk_path' ($so_path)" "1" "$so_path missing" \
-            "Native library $so_path present" "Missing" \
-            "ML Kit/CameraX native dependency omitted from APK."
-        fi
-        if [ "$so_method" = "Stored" ]; then
-          fail_check "$label" "$apk_name" "unzip -lv '$apk_path' ($so_path)" "1" "Method=$so_method" \
-            "Deflated compression (useLegacyPackaging=true)" "Stored" \
-            "Native library stored uncompressed despite extractNativeLibs=true."
-        fi
-      done
-    done
-    local stored_so_list
-    stored_so_list="$(printf '%s\n' "$zip_listing" | awk '$NF ~ /^lib\/.*\.so$/ && $2 == "Stored" { print $NF }')"
-    if [ -n "$stored_so_list" ]; then
-      fail_check "$label" "$apk_name" "unzip -lv '$apk_path' (native .so compression)" "1" "$stored_so_list" \
-        "All .so libs Deflated" "Stored: $stored_so_list" \
-        "Uncompressed native libraries conflict with extractNativeLibs=true."
     fi
     echo "Gateway native library check passed: arm64-v8a & armeabi-v7a contain compressed native libraries with extractNativeLibs=true"
   fi

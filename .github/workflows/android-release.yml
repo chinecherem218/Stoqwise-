@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -299,14 +299,55 @@ jobs:
           chmod +x ./gradlew
           rm -rf app/build/outputs/apk/release
           ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
-          MAIN_APK="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -s "$MAIN_APK" ]; then
-            echo "::error::Expected signed Main App APK not found or empty at android-app/$MAIN_APK"
-            ls -la app/build/outputs/apk/release 2>/dev/null || true
+
+          echo "Gradle release output directory contents (Main App):"
+          ls -la app/build/outputs/apk/release 2>/dev/null || true
+
+          MAIN_APK="$(python3 - <<'PY'
+          import json, os
+          meta_path = "app/build/outputs/apk/release/output-metadata.json"
+          chosen = "app/build/outputs/apk/release/app-release.apk"
+          if os.path.isfile(meta_path):
+              with open(meta_path, "r", encoding="utf-8") as f:
+                  meta = json.load(f)
+              elems = meta.get("elements") or []
+              if elems and elems[0].get("outputFile"):
+                  chosen = os.path.join("app/build/outputs/apk/release", elems[0]["outputFile"])
+          print(chosen)
+          PY
+          )"
+          if [ ! -f "$MAIN_APK" ] || [ ! -s "$MAIN_APK" ] || [[ "$MAIN_APK" != *.apk ]] || [[ "$MAIN_APK" == *-unsigned.apk ]]; then
+            echo "::error::Expected signed Main App APK not found or invalid at android-app/$MAIN_APK"
             exit 1
           fi
+
+          python3 - "$MAIN_APK" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk, "r") as zf:
+              infos = {i.filename: i for i in zf.infolist()}
+              if "AndroidManifest.xml" not in infos or zf.read("AndroidManifest.xml")[:4] != b"\x03\x00\x08\x00":
+                  raise SystemExit(f"Gradle APK {apk} is missing valid compiled AndroidManifest.xml before copy!")
+              dex_files = [n for n in infos if n.startswith("classes") and n.endswith(".dex")]
+              if not dex_files or any(zf.read(d)[:4] != b"dex\n" for d in dex_files):
+                  raise SystemExit(f"Gradle APK {apk} is missing valid compiled classes*.dex before copy!")
+              if "resources.arsc" not in infos or zf.read("resources.arsc")[:4] != b"\x02\x00\x0c\x00":
+                  raise SystemExit(f"Gradle APK {apk} is missing valid resources.arsc before copy!")
+              print(f"Pre-copy archive check OK for {apk} (entries={len(infos)}, dex={','.join(sorted(dex_files))})")
+          PY
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump xmltree "$MAIN_APK" --file AndroidManifest.xml >/dev/null
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$MAIN_APK" >/dev/null
+
           mkdir -p "$RUNNER_TEMP/release-assets"
-          cp -f "$MAIN_APK" "$RUNNER_TEMP/release-assets/STOQWISE-main-release.apk"
+          DEST_MAIN="$RUNNER_TEMP/release-assets/STOQWISE-main-release.apk"
+          cp -f "$MAIN_APK" "$DEST_MAIN"
+          SRC_SHA="$(sha256sum "$MAIN_APK" | awk '{print $1}')"
+          DST_SHA="$(sha256sum "$DEST_MAIN" | awk '{print $1}')"
+          if [ "$SRC_SHA" != "$DST_SHA" ]; then
+            echo "::error::Main App APK SHA-256 changed during copy ($SRC_SHA != $DST_SHA)"
+            exit 1
+          fi
+          echo "Main App APK copied cleanly: $DEST_MAIN (sha256=$DST_SHA)"
 
       - name: Test, build & sign STOQWISE SMS Gateway (com.stoqwise.smsgateway)
         working-directory: android-gateway
@@ -333,14 +374,55 @@ jobs:
           chmod +x ./gradlew
           rm -rf app/build/outputs/apk/release
           ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
-          GW_APK="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -s "$GW_APK" ]; then
-            echo "::error::Expected signed SMS Gateway APK not found or empty at android-gateway/$GW_APK"
-            ls -la app/build/outputs/apk/release 2>/dev/null || true
+
+          echo "Gradle release output directory contents (SMS Gateway):"
+          ls -la app/build/outputs/apk/release 2>/dev/null || true
+
+          GW_APK="$(python3 - <<'PY'
+          import json, os
+          meta_path = "app/build/outputs/apk/release/output-metadata.json"
+          chosen = "app/build/outputs/apk/release/app-release.apk"
+          if os.path.isfile(meta_path):
+              with open(meta_path, "r", encoding="utf-8") as f:
+                  meta = json.load(f)
+              elems = meta.get("elements") or []
+              if elems and elems[0].get("outputFile"):
+                  chosen = os.path.join("app/build/outputs/apk/release", elems[0]["outputFile"])
+          print(chosen)
+          PY
+          )"
+          if [ ! -f "$GW_APK" ] || [ ! -s "$GW_APK" ] || [[ "$GW_APK" != *.apk ]] || [[ "$GW_APK" == *-unsigned.apk ]]; then
+            echo "::error::Expected signed SMS Gateway APK not found or invalid at android-gateway/$GW_APK"
             exit 1
           fi
+
+          python3 - "$GW_APK" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk, "r") as zf:
+              infos = {i.filename: i for i in zf.infolist()}
+              if "AndroidManifest.xml" not in infos or zf.read("AndroidManifest.xml")[:4] != b"\x03\x00\x08\x00":
+                  raise SystemExit(f"Gradle APK {apk} is missing valid compiled AndroidManifest.xml before copy!")
+              dex_files = [n for n in infos if n.startswith("classes") and n.endswith(".dex")]
+              if not dex_files or any(zf.read(d)[:4] != b"dex\n" for d in dex_files):
+                  raise SystemExit(f"Gradle APK {apk} is missing valid compiled classes*.dex before copy!")
+              if "resources.arsc" not in infos or zf.read("resources.arsc")[:4] != b"\x02\x00\x0c\x00":
+                  raise SystemExit(f"Gradle APK {apk} is missing valid resources.arsc before copy!")
+              print(f"Pre-copy archive check OK for {apk} (entries={len(infos)}, dex={','.join(sorted(dex_files))})")
+          PY
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump xmltree "$GW_APK" --file AndroidManifest.xml >/dev/null
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$GW_APK" >/dev/null
+
           mkdir -p "$RUNNER_TEMP/release-assets"
-          cp -f "$GW_APK" "$RUNNER_TEMP/release-assets/STOQWISE-sms-gateway-release.apk"
+          DEST_GW="$RUNNER_TEMP/release-assets/STOQWISE-sms-gateway-release.apk"
+          cp -f "$GW_APK" "$DEST_GW"
+          SRC_SHA="$(sha256sum "$GW_APK" | awk '{print $1}')"
+          DST_SHA="$(sha256sum "$DEST_GW" | awk '{print $1}')"
+          if [ "$SRC_SHA" != "$DST_SHA" ]; then
+            echo "::error::SMS Gateway APK SHA-256 changed during copy ($SRC_SHA != $DST_SHA)"
+            exit 1
+          fi
+          echo "SMS Gateway APK copied cleanly: $DEST_GW (sha256=$DST_SHA)"
 
       - name: Verify APK signatures, package IDs, versions & SHA-256 checksums
         id: verify
@@ -354,6 +436,18 @@ jobs:
       - name: Clean temporary keystores before release publication
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"
+
+      - name: Upload verified APKs as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: stoqwise-android-release-apks-${{ env.RESOLVED_RELEASE_TAG }}
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/release-assets/STOQWISE-main-release.apk
+            ${{ runner.temp }}/release-assets/STOQWISE-sms-gateway-release.apk
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
+            ${{ runner.temp }}/release-assets/verification-report.txt
 
       - name: Publish verified APKs and checksums to GitHub Releases
         uses: softprops/action-gh-release@v2

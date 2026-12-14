@@ -402,6 +402,14 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updatedAt: new Date().toISOString(),
     };
 
+    const existingQueuedOp = offlineQueueRef.current.find(
+      (op) => op.opType === 'create_consignment' && op.clientOpId === clientOpId
+    );
+    if (existingQueuedOp) {
+      const existingLocal = consignments.find((c) => c.id === existingQueuedOp.payload?.localId);
+      return { success: true, consignment: existingLocal, offlineQueued: true };
+    }
+
     const newOp: SyncOperation = {
       id: clientOpId,
       clientOpId,
@@ -413,8 +421,10 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     saveQueue([...offlineQueueRef.current, newOp]);
 
-    const nextConsignments = [localConsignment, ...consignments];
-    setConsignments(nextConsignments);
+    setConsignments((prev) => {
+      if (prev.some((c) => c.id === localId)) return prev;
+      return [localConsignment, ...prev];
+    });
     void upsertCachedConsignment(localConsignment);
 
     return { success: true, consignment: localConsignment, offlineQueued: true };

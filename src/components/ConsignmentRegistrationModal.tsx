@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { Consignment, Driver } from '../types';
 import { generateConsignmentPDF } from '../utils/exportUtils';
 import { compressImageFile } from '../utils/imageUtils';
+import { prepareWaybillScan } from '../utils/waybillScanner';
 import {
   CONSIGNMENT_DRAFT_FIELDS_KEY,
   CONSIGNMENT_DRAFT_MEDIA_KEY,
@@ -158,6 +159,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   const waybillScanCacheRef = useRef<Map<string, any>>(new Map());
   const pendingClientOpIdRef = useRef<string>(`op_cng_${Date.now()}_${Math.floor(Math.random() * 10000)}`);
 
+  const scanCameraInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const parcelCameraInputRef = useRef<HTMLInputElement | null>(null);
   const parcelGalleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -574,7 +576,11 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     }
   };
 
-  const applyScannedWaybillData = (data: any, elapsedMs?: number, fromCache?: boolean) => {
+  const applyScannedWaybillData = (
+    data: any,
+    elapsedMs?: number,
+    sourceMode: 'cache' | 'on_device' | 'ocr_ai' | 'vision_ai' = 'vision_ai'
+  ) => {
     const ext = data.extracted || {};
     if (ext.senderName) setSenderName(String(ext.senderName));
     if (ext.senderPhone) setSenderPhone(String(ext.senderPhone));
@@ -590,8 +596,6 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     }
     if (typeof ext.description === 'string' && ext.description.trim()) {
       setDescription(ext.description.trim());
-    } else {
-      setDescription('');
     }
     if (ext.waybillPaymentStatus === 'paid' || ext.waybillPaymentStatus === 'not_paid') {
       setWaybillPaymentStatus(ext.waybillPaymentStatus);
@@ -613,10 +617,12 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     setUncertainFields(Array.isArray(data.uncertainFields) ? data.uncertainFields : []);
     setScanWarnings(Array.isArray(data.warnings) ? data.warnings : []);
 
-    if (fromCache) {
+    if (sourceMode === 'cache') {
       setScanSuccessSummary('Loaded instant cached scan — review fields below and save.');
+    } else if (sourceMode === 'on_device' && typeof elapsedMs === 'number') {
+      setScanSuccessSummary(`Scanned on-device in ${(elapsedMs / 1000).toFixed(2)}s — review fields below and save.`);
     } else if (typeof elapsedMs === 'number') {
-      setScanSuccessSummary(`Waybill scanned in ${(elapsedMs / 1000).toFixed(1)}s — review fields below and save.`);
+      setScanSuccessSummary(`Waybill scanned in ${(elapsedMs / 1000).toFixed(2)}s — review fields below and save.`);
     } else {
       setScanSuccessSummary('Waybill scanned — review fields below and save.');
     }
@@ -635,7 +641,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     const cachedByFile = readSessionScanCache(fileCacheKey);
     if (cachedByFile) {
       setScanError(null);
-      applyScannedWaybillData(cachedByFile, performance.now() - scanStart, true);
+      applyScannedWaybillData(cachedByFile, performance.now() - scanStart, 'cache');
       return;
     }
 
@@ -648,10 +654,43 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
 
     const controller = new AbortController();
     scanAbortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 6500);
+    let localFallback: { extracted: any; uncertainFields: string[]; warnings: string[]; populatedCount: number } | null = null;
 
     try {
-      const compressedDataUrl = await compressImageFile(file, 960, 0.75);
+      const prepared = await prepareWaybillScan(file);
+      localFallback = prepared.localResult;
+
+      // Avoid cloud AI round-trip when fast on-device OCR extracted core fields cleanly
+      if (prepared.localResult?.isHighConfidence) {
+        const localPayload = {
+          success: true,
+          extracted: prepared.localResult.extracted,
+          uncertainFields: [],
+          warnings: [],
+        };
+        writeSessionScanCache([fileCacheKey], localPayload);
+        applyScannedWaybillData(localPayload, performance.now() - scanStart, 'on_device');
+        return;
+      }
+
+      if (!navigator.onLine) {
+        if (prepared.localResult && prepared.localResult.populatedCount > 0) {
+          applyScannedWaybillData(
+            {
+              extracted: prepared.localResult.extracted,
+              uncertainFields: [],
+              warnings: ['Offline mode: partial fields extracted on-device. Please review before saving offline.'],
+            },
+            performance.now() - scanStart,
+            'on_device'
+          );
+          return;
+        }
+        throw new Error('Offline mode: unable to auto-read this photo offline. Enter details below and save — they will sync automatically.');
+      }
+
+      const compressedDataUrl = prepared.croppedDataUrl;
       if (!compressedDataUrl) {
         throw new Error('Could not read the uploaded waybill image.');
       }
@@ -659,10 +698,11 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
       const payloadSig = `${user.companyId}:${compressedDataUrl.length}:${compressedDataUrl.slice(0, 96)}:${compressedDataUrl.slice(-96)}`;
       const cachedByPayload = readSessionScanCache(payloadSig);
       if (cachedByPayload) {
-        applyScannedWaybillData(cachedByPayload, performance.now() - scanStart, true);
+        applyScannedWaybillData(cachedByPayload, performance.now() - scanStart, 'cache');
         return;
       }
 
+      const useTextOnlyFastPath = prepared.ocrText.trim().length >= 25;
       const res = await fetch('/api/ai/scan-waybill', {
         method: 'POST',
         headers: {
@@ -671,10 +711,15 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
           'x-company-id': user.companyId,
         },
         signal: controller.signal,
-        body: JSON.stringify({
-          imageDataUrl: compressedDataUrl,
-          mimeType: 'image/jpeg',
-        }),
+        body: JSON.stringify(
+          useTextOnlyFastPath
+            ? { ocrText: prepared.ocrText }
+            : {
+                imageDataUrl: compressedDataUrl,
+                mimeType: 'image/jpeg',
+                ocrText: prepared.ocrText || undefined,
+              }
+        ),
       });
 
       const data = await res.json();
@@ -683,9 +728,23 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
       }
 
       writeSessionScanCache([fileCacheKey, payloadSig], data);
-      applyScannedWaybillData(data, performance.now() - scanStart, false);
+      applyScannedWaybillData(
+        data,
+        performance.now() - scanStart,
+        useTextOnlyFastPath ? 'ocr_ai' : 'vision_ai'
+      );
     } catch (err: any) {
-      if (err?.name === 'AbortError') {
+      if (localFallback && localFallback.populatedCount > 0) {
+        applyScannedWaybillData(
+          {
+            extracted: localFallback.extracted,
+            uncertainFields: [],
+            warnings: ['Network delayed — filled fields from fast on-device OCR. Please review before saving.'],
+          },
+          performance.now() - scanStart,
+          'on_device'
+        );
+      } else if (err?.name === 'AbortError') {
         setScanError('Slow network detected — waybill scan timed out. Please retry or enter fields manually (you can still save offline).');
       } else {
         setScanError(err?.message || 'Unable to scan waybill image.');
@@ -909,33 +968,55 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                         Upload a photo of a handwritten or printed waybill to pre-fill fields for review before saving.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={scanningWaybill || !isOnline}
-                      onClick={() => triggerFilePicker(scanInputRef)}
-                      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] rounded-xl text-xs font-bold text-white transition-all shrink-0 cursor-pointer ${
-                        scanningWaybill || !isOnline
-                          ? 'bg-slate-400 cursor-not-allowed'
-                          : 'bg-[#2457D6] hover:bg-[#1D46B8] shadow-xs'
-                      }`}
-                    >
-                      {scanningWaybill ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Scanning Waybill...</span>
-                        </>
-                      ) : (
-                        <>
-                          <ScanLine className="w-4 h-4" />
-                          <span>Scan Waybill</span>
-                        </>
-                      )}
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={scanningWaybill}
+                        onClick={() => triggerFilePicker(scanCameraInputRef)}
+                        className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] rounded-xl text-xs font-bold text-white transition-all shrink-0 cursor-pointer ${
+                          scanningWaybill
+                            ? 'bg-slate-400 cursor-not-allowed'
+                            : 'bg-[#2457D6] hover:bg-[#1D46B8] shadow-xs'
+                        }`}
+                      >
+                        {scanningWaybill ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Scanning Waybill...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Camera className="w-4 h-4" />
+                            <span>Take Picture of Waybill</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={scanningWaybill}
+                        onClick={() => triggerFilePicker(scanInputRef)}
+                        title="Upload waybill photo from gallery"
+                        aria-label="Upload waybill photo from gallery"
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[40px] rounded-xl text-xs font-semibold text-[#101C36] bg-white hover:bg-[#DCE6FA] border border-[#C5D6F5] transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Upload</span>
+                      </button>
+                    </div>
+                    <input
+                      ref={scanCameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      disabled={scanningWaybill}
+                      onChange={handleScanWaybillUpload}
+                      className="hidden"
+                    />
                     <input
                       ref={scanInputRef}
                       type="file"
                       accept="image/*"
-                      disabled={scanningWaybill || !isOnline}
+                      disabled={scanningWaybill}
                       onChange={handleScanWaybillUpload}
                       className="hidden"
                     />

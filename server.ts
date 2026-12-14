@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
@@ -1667,6 +1668,9 @@ function mapGeminiErrorResponse(res: Response, err: unknown, fallbackMessage: st
   return handleRouteError(res, err, fallbackMessage);
 }
 
+const waybillScanServerCache = new Map<string, { expiresAt: number; payload: any }>();
+const WAYBILL_SCAN_CACHE_TTL_MS = 10 * 60 * 1000;
+
 app.post('/api/ai/scan-waybill', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
@@ -1687,22 +1691,51 @@ app.post('/api/ai/scan-waybill', requireAuth, requireActiveSubscription, async (
       });
     }
 
+    const ocrText = typeof req.body?.ocrText === 'string' ? req.body.ocrText.trim().slice(0, 4000) : '';
     const rawImage = String(req.body?.imageDataUrl || req.body?.imageBase64 || '').trim();
-    if (!rawImage) {
-      return res.status(400).json({ error: 'Waybill photograph is required for scanning.' });
+    if (!rawImage && ocrText.length < 10) {
+      return res.status(400).json({ error: 'Waybill photograph or OCR text is required for scanning.' });
     }
 
-    const imagePart = extractImageInlinePart(rawImage, req.body?.mimeType);
-    if (!imagePart) {
-      return res.status(400).json({ error: 'Unsupported image format. Please use JPEG, PNG, or WEBP.' });
+    let imagePart: { mimeType: string; data: string } | null = null;
+    if (rawImage) {
+      imagePart = extractImageInlinePart(rawImage, req.body?.mimeType);
+      if (!imagePart && ocrText.length < 10) {
+        return res.status(400).json({ error: 'Unsupported image format. Please use JPEG, PNG, or WEBP.' });
+      }
+    }
+
+    const cacheDigest = crypto
+      .createHash('sha256')
+      .update(user.companyId)
+      .update('|')
+      .update(ocrText)
+      .update('|')
+      .update(imagePart ? imagePart.data : '')
+      .digest('hex');
+
+    const now = Date.now();
+    const cachedScan = waybillScanServerCache.get(cacheDigest);
+    if (cachedScan && cachedScan.expiresAt > now) {
+      return res.json(cachedScan.payload);
+    }
+    if (cachedScan) {
+      waybillScanServerCache.delete(cacheDigest);
     }
 
     const ai = createGeminiClient(apiKey);
-    const prompt = `Extract ONLY explicitly written, readable Nigerian parcel waybill fields.
+    const prompt = imagePart
+      ? `Extract ONLY explicitly written, readable Nigerian parcel waybill fields.
 Rules:
 1. Distinguish people's names (senderName, receiverName) from Nigerian towns/cities/states (fromCity, toCity).
 2. Never invent missing or unreadable fields: return "" for text and null for parcelCount.
-3. Put blurry or ambiguous field keys in "uncertainFields" and brief reason in "warnings".`;
+3. Put blurry or ambiguous field keys in "uncertainFields" and brief reason in "warnings".${ocrText ? `\nOn-device OCR hint:\n${ocrText}` : ''}`
+      : `Extract ONLY explicitly present Nigerian parcel waybill fields from this OCR text:
+${ocrText}
+Rules:
+1. Distinguish people's names (senderName, receiverName) from Nigerian towns/cities/states (fromCity, toCity).
+2. Never invent missing fields: return "" for text and null for parcelCount.
+3. Put ambiguous field keys in "uncertainFields" and brief reason in "warnings".`;
 
     const responseSchema = {
       type: Type.OBJECT,
@@ -1727,19 +1760,20 @@ Rules:
       required: ['uncertainFields', 'warnings'],
     };
 
+    const contentsParts = imagePart ? [{ inlineData: imagePart }, { text: prompt }] : [{ text: prompt }];
+
     const callScanModel = (model: string, thinkingLevel: ThinkingLevel, timeoutMs: number) =>
       withTimeout(
         ai.models.generateContent({
           model,
           contents: {
-            parts: [{ inlineData: imagePart }, { text: prompt }],
+            parts: contentsParts,
           },
           config: {
             thinkingConfig: { thinkingLevel },
             responseMimeType: 'application/json',
             responseSchema,
-            temperature: 0,
-            maxOutputTokens: 420,
+            maxOutputTokens: 380,
           },
         }),
         timeoutMs,
@@ -1748,14 +1782,14 @@ Rules:
 
     let parsed: any = null;
     try {
-      const response = await callScanModel('gemini-3.5-flash-lite', ThinkingLevel.MINIMAL, 7500);
+      const response = await callScanModel('gemini-3.5-flash-lite', ThinkingLevel.MINIMAL, 4800);
       parsed = JSON.parse((response.text || '{}').trim());
     } catch (primaryErr) {
       const info = classifyGeminiError(primaryErr, 'Primary scan failed');
       if (!info.retryable) {
         throw primaryErr;
       }
-      const fallbackRes = await callScanModel('gemini-4-hydrogen', ThinkingLevel.LOW, 9500);
+      const fallbackRes = await callScanModel('gemini-4-hydrogen', ThinkingLevel.LOW, 6500);
       try {
         parsed = JSON.parse((fallbackRes.text || '{}').trim());
       } catch {
@@ -1790,12 +1824,32 @@ Rules:
       'parcelCount',
       'description',
     ]);
-    const uncertainFields = Array.isArray(parsed.uncertainFields)
-      ? Array.from(new Set(parsed.uncertainFields.map((v: unknown) => String(v)).filter((k: string) => allowedKeys.has(k))))
-      : [];
+    const uncertainFields = Array.from(
+      new Set(
+        (Array.isArray(parsed.uncertainFields) ? parsed.uncertainFields : [])
+          .map((v: unknown) => String(v))
+          .filter((k: string) => allowedKeys.has(k))
+      )
+    );
     const warnings = Array.isArray(parsed.warnings)
       ? parsed.warnings.map((w: unknown) => String(w || '').trim()).filter(Boolean)
       : [];
+
+    const responseBody = {
+      success: true,
+      extracted,
+      uncertainFields,
+      warnings,
+    };
+
+    if (waybillScanServerCache.size >= 100) {
+      const oldest = waybillScanServerCache.keys().next().value;
+      if (oldest) waybillScanServerCache.delete(oldest);
+    }
+    waybillScanServerCache.set(cacheDigest, {
+      expiresAt: Date.now() + WAYBILL_SCAN_CACHE_TTL_MS,
+      payload: responseBody,
+    });
 
     void stoqwiseDb
       .createAuditLog({
@@ -1805,16 +1859,11 @@ Rules:
         action: 'AI_WAYBILL_SCANNED',
         entityType: 'CONSIGNMENT',
         entityId: user.companyId,
-        details: `Scanned waybill image (${uncertainFields.length} uncertain field(s))`,
+        details: `Scanned waybill (${imagePart ? 'image' : 'ocr_text'}, ${uncertainFields.length} uncertain field(s))`,
       })
       .catch(() => {});
 
-    return res.json({
-      success: true,
-      extracted,
-      uncertainFields,
-      warnings,
-    });
+    return res.json(responseBody);
   } catch (err) {
     return mapGeminiErrorResponse(res, err, 'Failed to scan waybill photograph.');
   }
