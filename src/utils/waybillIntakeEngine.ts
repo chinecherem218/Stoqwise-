@@ -10,6 +10,8 @@
  * deduplication, XHR upload progress, and strict online-only scanning.
  */
 
+import { apiUrl } from './api';
+
 export interface ExtractedWaybillDraft {
   senderName: string;
   senderPhone: string;
@@ -2129,7 +2131,7 @@ function postBinaryWithProgress(params: {
     };
     signal.addEventListener('abort', onAbort, { once: true });
 
-    xhr.open('POST', url, true);
+    xhr.open('POST', apiUrl(url), true);
     xhr.timeout = timeoutMs;
     xhr.responseType = 'text';
     for (const [k, v] of Object.entries(headers)) {

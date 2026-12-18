@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { API_BASE_URL } from '../utils/api';
 import {
   Activity,
   AlertTriangle,
@@ -249,11 +250,12 @@ export const AutomatedMessageView: React.FC<AutomatedMessageViewProps> = ({
     setBanner(null);
     try {
       const browserOrigin =
-        typeof window !== 'undefined' &&
+        API_BASE_URL ||
+        (typeof window !== 'undefined' &&
         window.location.origin.startsWith('https://') &&
         !window.location.hostname.includes('localhost')
           ? window.location.origin
-          : undefined;
+          : undefined);
 
       const res = await fetch('/api/sms-gateway/connect', {
         method: 'POST',

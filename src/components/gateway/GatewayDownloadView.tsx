@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { safeApiHref } from '../../utils/api';
 import {
   CheckCircle2,
   Code2,
@@ -133,9 +134,9 @@ export const GatewayDownloadView: React.FC = () => {
               Ordinary transport staff do not need this download. Engineers can inspect, audit, or customize the full Kotlin + Jetpack Compose project (<code className="font-mono bg-slate-100 px-1 rounded">android-gateway/</code>). Keystores and signing credentials are never included in the source archive.
             </p>
           </div>
-          {status?.sourceAvailable && status.sourceDownloadUrl ? (
+          {status?.sourceAvailable && safeApiHref(status.sourceDownloadUrl) ? (
             <a
-              href={status.sourceDownloadUrl}
+              href={safeApiHref(status.sourceDownloadUrl)}
               download={status.sourceZipName}
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 min-h-[42px]"
             >

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { safeApiHref } from '../utils/api';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -195,9 +196,9 @@ export const AndroidDownloadsSection: React.FC<AndroidDownloadsSectionProps> = (
                 </div>
 
                 <div className="pt-2 space-y-3">
-                  {app.apkAvailable && app.apkDownloadUrl ? (
+                  {app.apkAvailable && safeApiHref(app.apkDownloadUrl) ? (
                     <a
-                      href={app.apkDownloadUrl}
+                      href={safeApiHref(app.apkDownloadUrl)}
                       download={isMain ? 'stoqwise.apk' : 'stoqwise-sms-gateway.apk'}
                       className={`w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-white text-sm font-semibold transition-colors min-h-[46px] ${
                         isMain

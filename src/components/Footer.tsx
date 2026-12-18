@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Mail, ShieldCheck } from 'lucide-react';
+import { safeApiHref } from '../utils/api';
 
 interface FooterProps {
   className?: string;
@@ -27,9 +28,15 @@ export const Footer: React.FC<FooterProps> = ({ className = '' }) => {
         );
         return;
       }
+      const safeHref = safeApiHref(String(data.downloadUrl));
+      if (!safeHref) {
+        setApkMessage('The APK download link returned by the server is invalid.');
+        return;
+      }
       const link = document.createElement('a');
-      link.href = String(data.downloadUrl);
+      link.href = safeHref;
       link.download = String(data.fileName || 'Stoqwise.apk');
+      link.rel = 'noopener';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

@@ -47,6 +47,85 @@ const PORT = Number(process.env.PORT) || 3000;
 
 const app = express();
 
+// ==========================================
+// CORS FOR STATIC CUSTOM-DOMAIN FRONTEND
+// ==========================================
+
+const DEFAULT_CORS_ORIGINS = [
+  'https://stoqwise.com.ng',
+  'https://www.stoqwise.com.ng',
+  'https://chinecherem218.github.io',
+  'https://stoqwise.ai.studio',
+];
+
+function buildAllowedCorsOrigins(): Set<string> {
+  const allowed = new Set<string>(DEFAULT_CORS_ORIGINS);
+  const addOrigin = (raw?: string) => {
+    if (!raw) return;
+    const trimmed = raw.trim().replace(/\/+$/, '');
+    if (!trimmed || trimmed === 'MY_APP_URL') return;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        allowed.add(`${parsed.protocol}//${parsed.host}`);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  };
+  addOrigin(process.env.APP_URL);
+  for (const entry of (process.env.CORS_ALLOWED_ORIGINS || '').split(',')) {
+    addOrigin(entry);
+  }
+  return allowed;
+}
+
+const ALLOWED_CORS_ORIGINS = buildAllowedCorsOrigins();
+const ALLOWED_CORS_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
+const ALLOWED_CORS_HEADERS = [
+  'Content-Type',
+  'Accept',
+  'Authorization',
+  'Idempotency-Key',
+  'Cache-Control',
+  'Pragma',
+  'X-Requested-With',
+  'X-User-Id',
+  'X-Company-Id',
+  'X-Api-Key',
+  'X-Device-Token',
+  'X-Webhook-Token',
+  'X-Waybill-Pass',
+  'X-Waybill-Sha256',
+  'X-Waybill-Quality',
+  'X-Waybill-Network',
+  'X-Waybill-Accuracy',
+].join(', ');
+
+function isAllowedCorsOrigin(origin: string): boolean {
+  if (ALLOWED_CORS_ORIGINS.has(origin)) return true;
+  if (!isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return true;
+  }
+  return false;
+}
+
+app.use(['/api', '/downloads'], (req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  res.vary('Origin');
+  if (typeof origin === 'string' && isAllowedCorsOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Methods', ALLOWED_CORS_METHODS);
+    res.setHeader('Access-Control-Allow-Headers', ALLOWED_CORS_HEADERS);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  }
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+  return next();
+});
+
 // Increase JSON body limit for gallery photos and payment screenshots (base64)
 // Preserve exact rawBody buffer for HMAC-SHA256 webhook signature verification
 app.use(

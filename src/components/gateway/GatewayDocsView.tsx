@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, KeyRound, Send, Webhook, Smartphone } from 'lucide-react';
+import { getBackendOrigin } from '../../utils/api';
 
 type CodeLang = 'curl' | 'node' | 'python' | 'php';
 
@@ -7,7 +8,7 @@ export const GatewayDocsView: React.FC = () => {
   const [lang, setLang] = useState<CodeLang>('curl');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-gateway-host';
+  const origin = getBackendOrigin();
 
   const copySnippet = (id: string, text: string) => {
     navigator.clipboard.writeText(text).then(() => {
