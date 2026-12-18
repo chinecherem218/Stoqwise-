@@ -32,9 +32,8 @@ import { ModalPortal } from './components/ModalPortal';
 import { SubscriptionView } from './components/SubscriptionView';
 import { ReferralPortalView } from './components/ReferralPortalView';
 import { AdminDashboardView } from './components/AdminDashboardView';
-import { SmsCentreView } from './components/SmsCentreView';
+import { AutomatedMessageView } from './components/AutomatedMessageView';
 import { GatewayApp } from './components/gateway/GatewayApp';
-import { DownloadsPageView } from './components/AndroidDownloadsSection';
 import { OfflineIndicator } from './hooks/usePWAInstall';
 import { Consignment, CURRENT_POLICY_VERSIONS } from './types';
 import {
@@ -42,6 +41,7 @@ import {
   PORTAL_MODAL_OPEN_KEY,
   removeSessionKey,
 } from './utils/formDraftStorage';
+import { isPlaceholderAddress } from './utils/collectionAddressUtils';
 
 const MainLayout: React.FC = () => {
   const isOwnerAdminRoute =
@@ -54,6 +54,9 @@ const MainLayout: React.FC = () => {
   const { user, company, subscription, isLoading, logout } = useAuth();
 
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
+  const [managementInitialTab, setManagementInitialTab] = useState<
+    'company' | 'branches' | 'employees' | 'security' | 'audit'
+  >('company');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -96,13 +99,6 @@ const MainLayout: React.FC = () => {
   // Public Legal Documentation Viewing Mode (terms / privacy)
   const [activeLegalDoc, setActiveLegalDoc] = useState<'terms' | 'privacy' | null>(null);
   const [legalReturnToRegister, setLegalReturnToRegister] = useState(false);
-  const [isDownloadsViewOpen, setIsDownloadsViewOpen] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const p = window.location.pathname.toLowerCase();
-      return p === '/downloads' || p === '/downloads/';
-    }
-    return false;
-  });
 
   // Policy Acceptance State for authenticated users
   const [policyCheckLoading, setPolicyCheckLoading] = useState(false);
@@ -123,8 +119,6 @@ const MainLayout: React.FC = () => {
         setActiveLegalDoc('terms');
       } else if (pathname === '/privacy' || params.has('privacy')) {
         setActiveLegalDoc('privacy');
-      } else if (pathname === '/downloads' || pathname === '/downloads/' || params.has('downloads')) {
-        setIsDownloadsViewOpen(true);
       }
 
       const refFromUrl = (params.get('ref') || '').trim().toUpperCase();
@@ -276,23 +270,6 @@ const MainLayout: React.FC = () => {
     return <PrivacyPolicyView onBack={handleBackFromLegal} />;
   }
 
-  // 3. Public Android & PWA Downloads Page (No login required)
-  if (isDownloadsViewOpen) {
-    return (
-      <>
-        <DownloadsPageView
-          onBack={() => {
-            setIsDownloadsViewOpen(false);
-            if (window.history && window.history.pushState) {
-              window.history.pushState({}, '', '/');
-            }
-          }}
-        />
-        <OfflineIndicator />
-      </>
-    );
-  }
-
   // Standalone Customer Waybill Portal (Accessible by public/customers without logging in)
   if (isCustomerPortalOpen && !user) {
     return (
@@ -425,6 +402,32 @@ const MainLayout: React.FC = () => {
               </div>
             )}
 
+            {(user.role === 'admin' || user.permissions.canManageSettings) &&
+              company &&
+              isPlaceholderAddress(company.address) &&
+              currentTab !== 'management' && (
+                <div className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-xs sm:text-sm">
+                      Headquarters Address Missing in Company Profile
+                    </p>
+                    <p className="opacity-90">
+                      Complete your Headquarters Address before activating Automated Message or sending Headquarters arrival SMS and WhatsApp notices.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagementInitialTab('company');
+                      setCurrentTab('management');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#101C36] hover:bg-[#1B2F5A] text-white font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Complete Headquarters Address
+                  </button>
+                </div>
+              )}
+
             <div key={currentTab} className="animate-stoq-fade">
             {currentTab === 'dashboard' && (
             <DashboardView
@@ -496,11 +499,18 @@ const MainLayout: React.FC = () => {
 
           {currentTab === 'referrals' && <ReferralPortalView />}
 
-          {currentTab === 'sms_centre' && <SmsCentreView />}
+          {currentTab === 'automated_message' && (
+            <AutomatedMessageView
+              onNavigateToSettings={(tab) => {
+                setManagementInitialTab(tab);
+                setCurrentTab('management');
+              }}
+            />
+          )}
 
           {currentTab === 'notifications' && <NotificationsView />}
 
-              {currentTab === 'management' && <ManagementView />}
+              {currentTab === 'management' && <ManagementView initialTab={managementInitialTab} />}
             </div>
           </div>
 
@@ -511,7 +521,13 @@ const MainLayout: React.FC = () => {
       {/* Global Modals */}
       <ConsignmentRegistrationModal
         isOpen={isRegisterModalOpen}
-        onClose={() => setIsRegisterModalOpen(false)}
+        onClose={(returnToDashboard) => {
+          setIsRegisterModalOpen(false);
+          setIsMobileMenuOpen(false);
+          if (returnToDashboard) {
+            setCurrentTab('dashboard');
+          }
+        }}
       />
 
       {isCustomerPortalOpen && (
@@ -541,12 +557,24 @@ const MainLayout: React.FC = () => {
         onOpenCollection={handleOpenCollection}
         onOpenDamage={handleOpenDamage}
         onOpenWhatsApp={handleOpenWhatsApp}
+        onConsignmentUpdated={(updated) => setSelectedConsignment(updated)}
+        onNavigateToSettings={(tab) => {
+          setIsDetailModalOpen(false);
+          setManagementInitialTab(tab);
+          setCurrentTab('management');
+        }}
       />
 
       <WhatsAppMessageModal
         consignment={selectedConsignment}
         isOpen={isWhatsAppModalOpen}
         onClose={() => setIsWhatsAppModalOpen(false)}
+        onNavigateToSettings={(tab) => {
+          setIsWhatsAppModalOpen(false);
+          setIsDetailModalOpen(false);
+          setManagementInitialTab(tab);
+          setCurrentTab('management');
+        }}
       />
 
       <CollectionModal

@@ -68,7 +68,7 @@ export const StockkeeperDeskView: React.FC<StockkeeperDeskViewProps> = ({
   const companyCode = company?.code || '';
   const customerRegistrationLink = typeof window !== 'undefined'
     ? `${window.location.origin}${companyCode ? `?register=${encodeURIComponent(companyCode)}` : '/portal'}`
-    : `https://stoqwise.ai.studio${companyCode ? `?register=${companyCode}` : '/portal'}`;
+    : `https://stoqwise.com.ng${companyCode ? `?register=${companyCode}` : '/portal'}`;
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(customerRegistrationLink);

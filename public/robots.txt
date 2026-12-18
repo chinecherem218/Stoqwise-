@@ -10,4 +10,4 @@ Disallow: /dashboard
 Disallow: /admin
 Disallow: /auth
 
-Sitemap: /sitemap.xml
+Sitemap: https://stoqwise.com.ng/sitemap.xml

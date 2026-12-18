@@ -7,15 +7,18 @@ interface LegalDocProps {
   onBack?: () => void;
 }
 
+const EFFECTIVE_DATE = 'December 17, 2026';
+
 export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
   useEffect(() => {
     const prevTitle = document.title;
     document.title = 'Terms of Service – STOQWISE Transport Network';
 
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const canonicalEl = document.querySelector('link[rel="canonical"]');
-    const prevCanonical = canonicalEl?.getAttribute('href') || 'https://stoqwise.ai.studio/';
-    if (canonicalEl) {
-      canonicalEl.setAttribute('href', 'https://stoqwise.ai.studio/terms');
+    const prevCanonical = canonicalEl?.getAttribute('href') || origin || '/';
+    if (canonicalEl && origin) {
+      canonicalEl.setAttribute('href', `${origin}/terms`);
     }
 
     const descEl = document.querySelector('meta[name="description"]');
@@ -23,7 +26,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
     if (descEl) {
       descEl.setAttribute(
         'content',
-        'Review the STOQWISE Terms of Service governing transport company accounts, free trials, STOQWISE Pro Monthly & Annual subscriptions, referral commissions, and parcel management.'
+        'STOQWISE Terms of Service covering transport company accounts, parcel management, optional AI/OCR waybill scanning, Android SMS gateway integration, subscriptions, and referrals.'
       );
     }
 
@@ -40,7 +43,6 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
 
   return (
     <div className="min-h-screen bg-[#EEF4FF]/60 bg-stoq-dots text-[#101C36] flex flex-col animate-stoq-fade">
-      {/* Top Navigation Bar */}
       <header className="bg-white/95 backdrop-blur-sm border-b border-[#DCE6FA] sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -50,6 +52,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
                 onClick={onBack}
                 className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#EEF4FF] hover:bg-[#DCE6FA] text-[#101C36] border border-[#C5D6F5] transition-colors cursor-pointer"
                 title="Return"
+                aria-label="Return"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
@@ -63,179 +66,217 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
               <span className="font-bold text-lg tracking-tight text-[#101C36]">STOQWISE</span>
             </div>
             <span className="hidden sm:inline-block text-xs font-medium text-[#5C6F91] border-l border-[#DCE6FA] pl-3">
-              Legal Documentation
+              Terms of Service
             </span>
           </div>
-
-          <span className="font-mono text-xs font-semibold text-[#2457D6] tabular-nums">
-            Version {CURRENT_POLICY_VERSIONS.terms_of_service}
-          </span>
+          <a
+            href="/privacy"
+            className="text-xs font-semibold text-[#2457D6] hover:text-[#1D46B8] hover:underline transition-colors whitespace-nowrap"
+          >
+            Privacy Policy
+          </a>
         </div>
       </header>
 
-      {/* Deep Navy Document Header */}
-      <div className="bg-stoq-navy-mesh text-white border-b border-white/10 py-10 sm:py-12 px-4 sm:px-6 relative overflow-hidden">
-        <div className="max-w-4xl mx-auto space-y-3 relative z-10">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#FF922E]">
-            <Shield className="w-3.5 h-3.5" />
-            <span>Binding Service Agreement</span>
-          </div>
-          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white">Terms of Service</h1>
-          <p className="text-sm sm:text-base text-[#DCE6FA] max-w-2xl leading-relaxed">
-            Please read these Terms of Service carefully before registering a transport company, verifying an account, subscribing to STOQWISE Pro, participating in the referral program, or using STOQWISE.
-          </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 text-xs text-[#C5D6F5]">
-            <span className="flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#FF922E]" />
-              <strong className="text-white">Effective Date:</strong> November 29, 2026
-            </span>
-            <span className="text-white/30">·</span>
-            <span><strong className="text-white">Jurisdiction:</strong> Federal Republic of Nigeria</span>
-            <span className="text-white/30">·</span>
-            <span className="font-mono text-[#C5D6F5]">https://stoqwise.ai.studio/terms</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Legal Content */}
-      <main className="flex-1 max-w-4xl mx-auto w-full px-4 sm:px-6 py-8 sm:py-10">
-        <div className="bg-white rounded-3xl p-6 sm:p-10 shadow-sm border border-[#DCE6FA] space-y-8 text-sm sm:text-base leading-relaxed text-[#2D3B55]">
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">1. Acceptance of Terms</h2>
-            <p>
-              These Terms of Service (&ldquo;<strong>Terms</strong>&rdquo;) form a legally binding agreement between you (as an authorized transport company owner, administrator, manager, storekeeper, clerk, auditor, referral partner, or customer, hereinafter &ldquo;<strong>User</strong>&rdquo;, &ldquo;<strong>You</strong>&rdquo;, or &ldquo;<strong>Company</strong>&rdquo;) and STOQWISE (&ldquo;<strong>STOQWISE</strong>&rdquo;, &ldquo;<strong>We</strong>&rdquo;, &ldquo;<strong>Us</strong>&rdquo;, or &ldquo;<strong>Our</strong>&rdquo;).
-            </p>
-            <p>
-              By creating a company account, verifying your email address, signing in, submitting waybills, or using any STOQWISE feature, you confirm that you have read, understood, and agree to be bound by these Terms and our Privacy Policy. If you do not agree, you must not use the service.
-            </p>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">2. STOQWISE Parcel and Waybill Management Services</h2>
-            <p>
-              STOQWISE is a parcel, consignment, and storekeeping management platform built for Nigerian transport companies and station storekeepers across all 36 states and the FCT. Available features include:
-            </p>
-            <ul className="list-disc pl-6 space-y-2 text-[#2D3B55]">
-              <li>Transport company account management, multi-branch terminal setup, and role-based staff accounts.</li>
-              <li>Consignment registration generating unique 6-character alphanumeric waybill codes (while preserving existing legacy waybill codes).</li>
-              <li>Storekeeper parcel intake verification, storage shelf assignment, damage reporting, missing parcel tracking, and parcel collection recording.</li>
-              <li>Fleet driver and vehicle manifests, operational reports, and Excel spreadsheet exports (available on active free trials and active STOQWISE Pro subscriptions).</li>
-              <li><strong>World Search:</strong> Exact, complete waybill code lookup enabling authorized operators on active trials or Pro plans to identify incoming parcels across participating carriers.</li>
-              <li><strong>Customer Self-Service Portal:</strong> Unauthenticated pre-registration of waybills for active participating companies prior to station drop-off.</li>
-            </ul>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">3. Account Registration, Email Verification, and Acceptable Use</h2>
-            <p>
-              <strong>3.1 Email Verification &amp; Referrer Usernames:</strong> Company registration and account email ownership require verification through Firebase Authentication before access is granted. A unique STOQWISE username is requested separately only when an already-registered user applies to join the optional Referral Partner Program.
-            </p>
-            <p>
-              <strong>3.2 Account Accuracy &amp; Security:</strong> You warrant that all company details, contact phone numbers, staff names, and credentials submitted are accurate. You are responsible for safeguarding your login credentials and for all actions taken under your account.
-            </p>
-            <p>
-              <strong>3.3 Prohibited Activities:</strong> You agree not to register unlawful, hazardous, stolen, or contraband cargo; forge waybill records or parcel counts; attempt to access another company&rsquo;s isolated records; misuse World Search for bulk scraping or unauthorized surveillance; submit fabricated payment screenshots; or interfere with system stability or security.
-            </p>
-          </section>
-
-          {/* Subscription Model, Payment & Expiry */}
-          <section className="space-y-3 bg-[#EEF4FF] p-6 rounded-2xl border border-[#C5D6F5]">
-            <h2 className="text-xl font-bold text-[#101C36]">4. Free Trial, STOQWISE Pro Plans, Payments, and Renewal</h2>
-            <p className="text-[#2D3B55]">
-              <strong>4.1 Unrestricted Free Trial:</strong> Newly registered companies receive a free trial for the platform-configured duration (14 days unless updated by platform administration prior to registration) starting immediately upon completing company registration. During the free trial, the company receives unrestricted access to all STOQWISE features, including unlimited parcel registrations, World Search, branches, staff accounts, custom company details, and Excel export.
-            </p>
-            <p className="text-[#2D3B55]">
-              <strong>4.2 STOQWISE Pro Plans (Monthly &amp; Annual):</strong> After the free trial ends, continued full access requires an active <strong>STOQWISE Pro</strong> subscription under either the <strong>Monthly</strong> plan (30 days of service per approved payment, priced at ₦5,000 unless otherwise configured for your company&rsquo;s pricing tier) or the <strong>Annual</strong> plan (365 days of service per approved payment, priced at ₦50,000 unless otherwise configured). The exact active renewal prices for your company are always displayed on your Subscription &amp; Billing page.
-            </p>
-            <p className="text-[#2D3B55]">
-              <strong>4.3 Pricing Updates:</strong> When STOQWISE updates standard Monthly or Annual subscription pricing, platform administration specifies whether the update applies solely to new company subscriptions (preserving locked renewal rates for existing companies) or takes effect for existing customers at their next renewal. Pricing changes never shorten or alter an already-active paid subscription cycle.
-            </p>
-            <p className="text-[#2D3B55]">
-              <strong>4.4 Manual Payment and Owner Verification:</strong> Companies subscribe or renew by transferring the selected Monthly or Annual plan amount to the official STOQWISE receiving bank account displayed on the Subscription &amp; Billing page and uploading transfer receipt evidence. Payment submissions remain in <em>Pending Review</em> status until manually verified and approved by the STOQWISE platform owner, or recorded directly by administration for verified off-platform payments.
-            </p>
-            <p className="text-[#2D3B55]">
-              <strong>4.5 Expiry and Record Preservation:</strong> If your free trial or STOQWISE Pro subscription expires without an approved renewal, your existing company data, consignments, waybill codes, and collection logs are <strong>not deleted</strong>. Expired accounts retain view access to existing records and may continue recording parcel collections/releases for goods already in custody, while creating new consignments, editing or deleting parcels, Excel exports, World Search, and staff/branch modifications remain locked until STOQWISE Pro is renewed.
-            </p>
-          </section>
-
-          {/* Referral Program */}
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">5. Referral Partner Program and Commission Rules</h2>
-            <p>
-              <strong>5.1 Eligibility &amp; Approval:</strong> Participation in the STOQWISE Referral Program is optional. To apply, you must hold an existing registered STOQWISE account, choose a unique STOQWISE username, submit accurate legal name, telephone, and bank payout details, and accept referral terms. Applications remain pending until reviewed and approved by the STOQWISE platform owner, at which point a unique referral code and invitation link are issued.
-            </p>
-            <p>
-              <strong>5.2 Eligible Commissions (Initial &amp; Renewals):</strong> Approved referrers earn the active configured commission percentage (initially <strong>30%</strong>) on each eligible, owner-approved Monthly or Annual STOQWISE Pro subscription payment made by companies that registered using their referral code — including both the referred company&rsquo;s first approved payment and subsequent renewals. Pending, rejected, or free-trial registrations without approved payments do not generate commissions.
-            </p>
-            <p>
-              <strong>5.3 Commission Payouts:</strong> Earned commissions start in <em>Not Paid</em> status and are disbursed manually by STOQWISE outside the software platform to the bank account provided by the referrer. Payout status updates to <em>Paid</em> once settled and recorded by the platform owner.
-            </p>
-            <p>
-              <strong>5.4 Future Commission Rate Changes:</strong> The STOQWISE platform owner reserves the right to adjust the referral commission percentage for <strong>future</strong> approved subscription payments. Any change to the commission rate applies strictly going forward and never modifies commissions already earned or paid on previously approved subscription payments.
-            </p>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">6. Account Suspension and Termination</h2>
-            <p>
-              <strong>6.1 Platform Suspension:</strong> STOQWISE reserves the right to suspend or restrict a company account or revoke referral partner privileges in the event of fraudulent payment evidence, abuse of referral mechanics, prohibited cargo activity, security abuse, or breach of these Terms. Suspended company accounts are blocked from operational workflows until reactivated by platform administration.
-            </p>
-            <p>
-              <strong>6.2 Company Staff Termination:</strong> Company owners/administrators may deactivate or delete staff accounts within their company at any time. Deleting a staff member immediately revokes their access while preserving historical consignment and audit logs for accountability.
-            </p>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">7. Data Ownership and Retention</h2>
-            <p>
-              Companies retain ownership of their business profile, customer manifest data, and consignment records. STOQWISE retains operational records, payment histories, commission ledgers, policy acceptance logs, and retired waybill codes as necessary to operate the network, prevent duplicate waybill codes, resolve disputes, and maintain accounting integrity.
-            </p>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">8. Limitations of Liability and Physical Cargo Disclaimer</h2>
-            <p>
-              <strong>8.1 Software Provided &ldquo;As Is&rdquo;:</strong> STOQWISE is provided on an &ldquo;AS IS&rdquo; and &ldquo;AS AVAILABLE&rdquo; basis without warranties of uninterrupted availability.
-            </p>
-            <p>
-              <strong>8.2 No Custody of Physical Goods:</strong> STOQWISE is solely a software platform and does not physically handle, transport, store, inspect, or insure parcels or vehicles. Transport companies, drivers, and consignors remain solely responsible for physical cargo safety, transit insurance, roadworthiness, and delivery fulfillment.
-            </p>
-            <p>
-              <strong>8.3 Liability Cap:</strong> To the fullest extent permitted by applicable Nigerian law, STOQWISE shall not be liable for indirect, incidental, consequential, or commercial losses, transit losses, road delays, or cargo damage, and total aggregate liability arising from subscription use shall not exceed the subscription fees actually paid by your company to STOQWISE in the preceding three (3) months.
-            </p>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">9. Governing Law and Policy Updates</h2>
-            <p>
-              These Terms are governed by the laws of the Federal Republic of Nigeria. When STOQWISE makes material updates to these Terms or our Privacy Policy, the document version is incremented and active users are required to review and explicitly accept the updated version before continuing into protected dashboard areas.
-            </p>
-          </section>
-
-          {/* Official Contact Section */}
-          <section className="space-y-3 bg-[#EEF4FF] p-6 rounded-2xl border border-[#C5D6F5]">
-            <h2 className="text-lg font-bold text-[#101C36]">10. Official Contacts and Enquiries</h2>
-            <p className="text-xs sm:text-sm text-[#2D3B55]">
-              For subscription support, payment verification questions, referral enquiries, or legal notices, contact STOQWISE directly:
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
-              <div className="p-3.5 bg-white rounded-xl border border-[#DCE6FA]">
-                <span className="font-bold text-[#5C6F91] uppercase tracking-wider block mb-1">General &amp; Commercial Enquiries</span>
-                <a href="mailto:stoqgroups@gmail.com" className="text-[#2457D6] font-semibold hover:underline flex items-center gap-1.5">
-                  <Mail className="w-4 h-4 text-[#2457D6]" />
-                  <span>stoqgroups@gmail.com</span>
-                </a>
-              </div>
-              <div className="p-3.5 bg-white rounded-xl border border-[#DCE6FA]">
-                <span className="font-bold text-[#5C6F91] uppercase tracking-wider block mb-1">Complaints &amp; Customer Support</span>
-                <a href="mailto:stoqwise@gmail.com" className="text-rose-600 font-semibold hover:underline flex items-center gap-1.5">
-                  <Mail className="w-4 h-4 text-rose-500" />
-                  <span>stoqwise@gmail.com</span>
-                </a>
-              </div>
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12">
+        <article className="bg-white rounded-3xl border border-[#DCE6FA] shadow-sm overflow-hidden">
+          <div className="bg-stoq-navy-mesh text-white px-6 sm:px-10 py-8 sm:py-10 border-b border-white/10">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-[#C5D6F5] mb-4">
+              <Shield className="w-3.5 h-3.5 text-[#FF922E]" />
+              <span>Legal Agreement · Version {CURRENT_POLICY_VERSIONS.terms_of_service}</span>
             </div>
-          </section>
-        </div>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              STOQWISE Terms of Service
+            </h1>
+            <p className="text-sm text-[#C5D6F5] mt-2 max-w-2xl leading-relaxed">
+              These Terms of Service govern access to and use of the STOQWISE web platform, Progressive Web App (PWA), official Android application, and connected SMS gateway features operated by STOQWISE.
+            </p>
+            <div className="flex flex-wrap items-center gap-4 mt-5 text-xs text-slate-300">
+              <span className="inline-flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-[#FF922E]" />
+                Effective Date: {EFFECTIVE_DATE}
+              </span>
+              <span className="text-white/30">·</span>
+              <span>Version {CURRENT_POLICY_VERSIONS.terms_of_service}</span>
+              <span className="text-white/30">·</span>
+              <span>Governing Law: Federal Republic of Nigeria</span>
+            </div>
+          </div>
+
+          <div className="px-6 sm:px-10 py-8 sm:py-10 space-y-8 text-sm text-[#2A3B5C] leading-relaxed">
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">1. Acceptance of Terms &amp; Eligibility</h2>
+              <p>
+                By creating a STOQWISE company account, signing in as an authorized staff member, using the Customer Waybill Portal, downloading the STOQWISE Android application, or clicking to accept these Terms, you agree to be bound by this Agreement and our{' '}
+                <a href="/privacy" className="text-[#2457D6] font-semibold hover:underline">
+                  Privacy Policy
+                </a>
+                .
+              </p>
+              <p>
+                If you register on behalf of a transport company, park operator, or courier business, you represent that you have authority to bind that organization to these Terms and are at least 18 years old. When STOQWISE publishes a material update to these Terms, authenticated users are prompted to review and accept the new version before continuing.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">2. Nature of the Platform</h2>
+              <p>
+                STOQWISE provides operational software for Nigerian transport and parcel storekeeping businesses. The platform includes:
+              </p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>Multi-branch company accounts, role-based staff access, and unique 6-character waybill code generation.</li>
+                <li>Parcel intake, dispatch, arrival, collection, storage location tracking, damaged-parcel logging, and optional parcel/damage photo attachments.</li>
+                <li>Waybill Price and Storekeeping Price recording and payment-status tracking (Paid / Not Paid).</li>
+                <li>Driver and vehicle fleet management, storekeeper desk tools, PDF waybill receipt generation, and Excel/spreadsheet exports.</li>
+                <li>World Search (exact waybill code lookup across the network) and the Customer Self-Service Waybill Portal.</li>
+                <li>Optional gallery-based AI and OCR waybill scanning to pre-fill registration forms.</li>
+                <li>Optional automated SMS notification integration via a company-operated Android SMS gateway, plus manual WhatsApp message link generation (which opens the user&apos;s WhatsApp client rather than sending automatically).</li>
+                <li>Offline-capable Progressive Web App (PWA) caching and offline parcel registration queuing that syncs automatically once connectivity returns.</li>
+              </ul>
+              <p className="font-medium text-[#101C36] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl p-3.5">
+                STOQWISE is a software provider only. We do not transport, store, insure, inspect, or take physical custody of parcels, and we are not a party to carriage contracts between transport companies, drivers, senders, or receivers.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">3. Accounts, Security &amp; Staff Responsibilities</h2>
+              <p>
+                Each transport company is responsible for safeguarding its company code, staff login credentials, and registered email addresses. Email ownership verification and password recovery are processed via Firebase Authentication.
+              </p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>Company administrators must assign appropriate branch and role permissions and promptly deactivate accounts of departing staff.</li>
+                <li>You must provide accurate company, branch, and collection-address information and keep it up to date.</li>
+                <li>You are solely responsible for all records, parcel releases, and messages created under your company&apos;s staff accounts.</li>
+              </ul>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">4. Optional AI &amp; OCR Waybill Scanner</h2>
+              <p>
+                Where enabled for a company by STOQWISE administration, storekeepers may tap <strong>Scan Waybill</strong> to pick a photograph of a paper waybill from their device gallery. STOQWISE processes the image using automated Optical Character Recognition (Tesseract OCR) and Google Gemini AI to extract readable text into form fields (and falls back to OCR-only extraction when AI is unavailable or the device is offline).
+              </p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>Mandatory Human Review:</strong> OCR and AI extraction can misread handwriting, smudged ink, phone digits, or unfamiliar layouts. Storekeepers must always inspect and verify every extracted field before registering a parcel or triggering customer SMS alerts.
+                </li>
+                <li>
+                  <strong>No Liability for Unverified Scans:</strong> STOQWISE is not liable for misdirected parcels, wrong phone numbers, failed SMS deliveries, or billing errors resulting from unverified scanned values.
+                </li>
+                <li>
+                  <strong>Availability:</strong> Automated scanning depends on image clarity, internet connectivity, and third-party AI availability; manual registration remains available at all times.
+                </li>
+              </ul>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">5. Automated SMS Notifications &amp; Customer Communications</h2>
+              <p>
+                Transport companies may optionally connect their own Android phone and SIM card using a supported SMS gateway service (such as <span className="font-mono text-xs">api.sms-gate.app</span> or the STOQWISE Gateway portal) to send automated parcel notifications (e.g., registration, dispatch, arrival, or collection updates).
+              </p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>Carrier Costs &amp; Delivery:</strong> SMS messages are transmitted through your own Android device, SIM card, and mobile network operator. You are solely responsible for airtime, SMS bundles, SIM registration, device battery/connectivity, and telecom delivery outcomes.
+                </li>
+                <li>
+                  <strong>Lawful Messaging &amp; Consent:</strong> You must only send legitimate transactional parcel notifications to senders and receivers whose numbers were lawfully collected for shipment purposes. Unsolicited marketing, spam, fraudulent messages, or harassment are strictly prohibited.
+                </li>
+                <li>
+                  <strong>Daily Statistics:</strong> The SMS status dashboard displays daily counters calculated in West Africa Time (Africa/Lagos) based on message creation date.
+                </li>
+              </ul>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">6. Android Application &amp; PWA Distribution</h2>
+              <p>
+                Users may install STOQWISE as a Progressive Web App from their browser or download the official main STOQWISE Android APK directly via the <strong>Install STOQWISE</strong> button, which retrieves the latest published release asset through our server from GitHub Releases. Only install STOQWISE from official STOQWISE channels. You are responsible for keeping your device operating system secure and enabling installation from your browser only when installing verified releases.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">7. Free Trial, Subscriptions &amp; Billing</h2>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>Free Trial:</strong> Eligible new company accounts receive a free trial (14 days by default unless otherwise configured by STOQWISE administration).
+                </li>
+                <li>
+                  <strong>STOQWISE Pro Plans:</strong> Continued full access requires an active STOQWISE Pro subscription. Default standard plans are <strong>Monthly (₦5,000 for 30 days)</strong> and <strong>Annual (₦50,000 for 365 days)</strong>, subject to change with prior notice shown in the billing section before renewal.
+                </li>
+                <li>
+                  <strong>Manual Payment &amp; Verification:</strong> Subscriptions are currently paid via manual bank transfer with upload of a payment receipt inside the app, followed by manual verification and activation by STOQWISE administration. Submitting altered or fraudulent payment receipts will result in immediate account suspension.
+                </li>
+                <li>
+                  <strong>Subscription Expiry:</strong> If a trial or subscription expires without renewal, your existing parcel records are preserved in restricted read-only / collection custody mode so you can view existing records and handle pending customer collections, while creating new parcels or using automated features (such as waybill scanning) is paused until renewal.
+                </li>
+                <li>
+                  <strong>Refunds:</strong> Activated subscription periods are generally non-refundable except where required by applicable Nigerian law or in the case of a verified duplicate payment.
+                </li>
+              </ul>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">8. Referral Partner Program</h2>
+              <p>
+                Registered accounts may optionally share a referral code or link to introduce new transport companies to STOQWISE. Commissions (30% by default, subject to platform configuration) apply only to verified, approved qualifying subscription payments and are processed manually to the bank payout account saved by the referrer. Self-referrals, fabricated accounts, or abusive sign-ups are void and may result in forfeiture of pending commissions.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">9. Data Ownership, NDPA 2023 &amp; Acceptable Use</h2>
+              <p>
+                Each transport company retains ownership of the parcel, customer, driver, and branch records it enters into STOQWISE. Under the <strong>Nigeria Data Protection Act 2023 (NDPA 2023)</strong>, the transport company acts as the <strong>Data Controller</strong> for sender, receiver, and third-party customer data it records, and STOQWISE acts as its <strong>Data Processor</strong>. You warrant that you have a valid lawful basis (and have provided any required privacy notice) before recording personal data, uploading waybill or parcel photos, or sending SMS notifications through STOQWISE.
+              </p>
+              <p>You agree not to:</p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>Use STOQWISE for unlawful, fraudulent, or prohibited shipments.</li>
+                <li>Attempt to bypass authentication, access another company&apos;s private records, scrape endpoints, or disrupt platform availability.</li>
+                <li>Upload malware, executable scripts, or content that infringes another party&apos;s rights.</li>
+              </ul>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">10. Offline Mode, Backups &amp; Service Availability</h2>
+              <p>
+                We strive to keep STOQWISE reliable, but uninterrupted operation cannot be guaranteed due to internet outages, maintenance, or third-party infrastructure issues (including hosting, Firebase, Google Gemini, GitHub, and mobile telecom carriers). Offline queued actions are stored in your device&apos;s browser storage until synced; clearing browser data before syncing may erase unsynced drafts. Companies should export periodic backups of critical records using the built-in Excel export feature.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">11. Limitation of Liability &amp; Indemnity</h2>
+              <p>
+                To the fullest extent permitted by Nigerian law, STOQWISE is provided &ldquo;as is&rdquo; and &ldquo;as available.&rdquo; STOQWISE is not liable for indirect, incidental, or consequential damages, lost profits, lost or damaged physical parcels, telecom SMS delays, or unverified OCR/AI extraction outputs. Our total aggregate liability for any claim arising from your use of the platform will not exceed the total subscription fees paid by your company to STOQWISE during the twelve (12) months preceding the claim. You agree to indemnify STOQWISE against third-party claims arising from your unlawful use of the platform, your shipments, or your breach of the NDPA 2023.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">12. Suspension, Termination &amp; Governing Law</h2>
+              <p>
+                We may suspend or terminate access if a company breaches these Terms, submits fraudulent payment proof, sends unlawful spam via an integrated SMS gateway, or poses a security risk. You may stop using STOQWISE or request account/data deletion at any time by contacting support. These Terms are governed by the laws of the <strong>Federal Republic of Nigeria</strong>, and disputes that cannot be resolved amicably shall be submitted to the competent courts of Nigeria.
+              </p>
+            </section>
+
+            <section className="pt-4 border-t border-[#DCE6FA] space-y-2">
+              <h2 className="text-lg font-bold text-[#101C36]">13. Contact Information</h2>
+              <p>For questions about these Terms, billing, disputes, or account requests:</p>
+              <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                <a
+                  href="mailto:stoqwise@gmail.com"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs font-semibold text-[#101C36] hover:border-[#2457D6] transition-colors"
+                >
+                  <Mail className="w-4 h-4 text-[#2457D6]" />
+                  <span>Support &amp; Disputes: stoqwise@gmail.com</span>
+                </a>
+                <a
+                  href="mailto:stoqgroups@gmail.com"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs font-semibold text-[#101C36] hover:border-[#2457D6] transition-colors"
+                >
+                  <Mail className="w-4 h-4 text-[#FF922E]" />
+                  <span>General &amp; Legal: stoqgroups@gmail.com</span>
+                </a>
+              </div>
+            </section>
+          </div>
+        </article>
       </main>
 
       <Footer />

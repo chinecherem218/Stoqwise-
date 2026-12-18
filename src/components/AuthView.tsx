@@ -23,10 +23,13 @@ import {
   ShieldCheck,
   QrCode,
   RefreshCw,
-  Smartphone,
+  Download,
+  Loader2,
+  X,
 } from 'lucide-react';
 import { Footer } from './Footer';
 import { OfflineIndicator, PWAInstallButton } from '../hooks/usePWAInstall';
+import { isPlaceholderAddress } from '../utils/collectionAddressUtils';
 
 interface AuthViewProps {
   onOpenCustomerPortal?: () => void;
@@ -62,6 +65,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const { login, registerCompany, recoverPassword } = useAuth();
 
   const [mode, setMode] = useState<'login' | 'register' | 'recover'>(initialMode);
+  const [apkChecking, setApkChecking] = useState(false);
+  const [apkNotice, setApkNotice] = useState<{ tone: 'error' | 'success'; text: string } | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
@@ -526,6 +531,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
     e.preventDefault();
     setError(null);
 
+    if (isPlaceholderAddress(companyAddress)) {
+      setError('Please enter your complete Headquarters Address (street, area, and city).');
+      return;
+    }
+
     if (referralCode.trim() && referralCheckState.status === 'invalid') {
       setError(referralCheckState.message || 'The referral code entered is invalid or not yet approved.');
       return;
@@ -719,6 +729,54 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
   };
 
+  const handleInstallStoqwiseApk = async () => {
+    if (apkChecking) return;
+    setApkChecking(true);
+    setApkNotice(null);
+    try {
+      const res = await fetch(`/api/app-release/latest?t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data?.downloadUrl) {
+        setApkNotice({
+          tone: 'error',
+          text:
+            typeof data?.error === 'string' && data.error.trim()
+              ? data.error.trim()
+              : 'No valid STOQWISE Android APK release is currently available. Please try again later.',
+        });
+        return;
+      }
+
+      const link = document.createElement('a');
+      link.href = String(data.downloadUrl);
+      link.download = String(data.fileName || 'Stoqwise.apk');
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      const sizeMb =
+        typeof data.sizeBytes === 'number' && data.sizeBytes > 0
+          ? ` (${(data.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`
+          : '';
+      const tag = data.releaseTag ? ` ${data.releaseTag}` : '';
+      setApkNotice({
+        tone: 'success',
+        text: `Downloading ${data.fileName || 'Stoqwise.apk'}${tag}${sizeMb}. Once downloaded, tap the file on your Android device to install.`,
+      });
+    } catch {
+      setApkNotice({
+        tone: 'error',
+        text: 'Unable to check for the latest STOQWISE release. Please verify your internet connection and try again.',
+      });
+    } finally {
+      setApkChecking(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#EEF4FF] bg-stoq-dots flex flex-col justify-between text-[#101C36]">
       {/* Refined Top Navigation Bar */}
@@ -742,14 +800,29 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
           <div className="flex items-center gap-2 sm:gap-3">
             <PWAInstallButton label="Install App" />
-            <a
-              href="/downloads"
-              className="inline-flex items-center gap-1.5 px-3.5 h-10 bg-white hover:bg-[#EEF4FF] border border-[#C5D6F5] text-[#101C36] rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap"
+            <button
+              type="button"
+              onClick={handleInstallStoqwiseApk}
+              disabled={apkChecking}
+              aria-label="Install STOQWISE Android application"
+              className={`inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 h-10 bg-gradient-to-r from-[#2457D6] to-[#1D46B8] text-white rounded-xl text-xs sm:text-sm font-bold shadow-sm shadow-[#2457D6]/25 transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2457D6] focus-visible:ring-offset-2 ${
+                apkChecking
+                  ? 'opacity-80 cursor-wait'
+                  : 'hover:from-[#1D46B8] hover:to-[#17389A] cursor-pointer'
+              }`}
             >
-              <Smartphone className="w-4 h-4 text-[#2457D6]" />
-              <span className="hidden sm:inline">Android Apps</span>
-              <span className="sm:hidden">APKs</span>
-            </a>
+              {apkChecking ? (
+                <>
+                  <Loader2 className="w-4 h-4 text-[#FF922E] animate-spin shrink-0" />
+                  <span>Checking…</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4 text-[#FF922E] shrink-0" />
+                  <span>Install STOQWISE</span>
+                </>
+              )}
+            </button>
             {onOpenCustomerPortal && (
               <button
                 type="button"
@@ -763,6 +836,33 @@ export const AuthView: React.FC<AuthViewProps> = ({
             )}
           </div>
         </div>
+        {apkNotice && (
+          <div className="border-t border-[#DCE6FA] bg-white">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3">
+              <div
+                role={apkNotice.tone === 'error' ? 'alert' : 'status'}
+                className={`flex items-center gap-2 text-xs sm:text-sm font-medium ${
+                  apkNotice.tone === 'error' ? 'text-rose-700' : 'text-emerald-700'
+                }`}
+              >
+                {apkNotice.tone === 'error' ? (
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                )}
+                <span>{apkNotice.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setApkNotice(null)}
+                aria-label="Dismiss message"
+                className="p-1 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main Asymmetric Split Composition */}
@@ -1103,14 +1203,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
                     <div>
                       <label htmlFor="reg-address" className="block text-xs font-semibold text-[#101C36] mb-1.5">
-                        Terminal Address
+                        Headquarters Address *
                       </label>
                       <input
                         id="reg-address"
                         type="text"
+                        required
                         value={companyAddress}
                         onChange={(e) => setCompanyAddress(e.target.value)}
-                        placeholder="e.g. 24 Ikorodu Road, Lagos"
+                        placeholder="e.g. 24 Ikorodu Road, Yaba, Lagos"
                         className={INPUT_CLASS}
                       />
                     </div>

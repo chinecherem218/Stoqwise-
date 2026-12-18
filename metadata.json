@@ -1,6 +1,6 @@
 {
   "name": "STOQWISE - AI-Powered Transport & Parcel Management",
   "description": "AI-powered transport, parcel logistics, and business intelligence platform for Nigerian transport companies.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

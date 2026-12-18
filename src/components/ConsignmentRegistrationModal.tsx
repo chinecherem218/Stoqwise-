@@ -4,7 +4,11 @@ import { useAuth } from '../context/AuthContext';
 import { Consignment, Driver } from '../types';
 import { generateConsignmentPDF } from '../utils/exportUtils';
 import { compressImageFile } from '../utils/imageUtils';
-import { prepareWaybillScan } from '../utils/waybillScanner';
+import {
+  createBlankWaybillDraft,
+  type ExtractedWaybillDraft,
+  type WaybillIntakeResult,
+} from '../utils/waybillIntakeEngine';
 import {
   CONSIGNMENT_DRAFT_FIELDS_KEY,
   CONSIGNMENT_DRAFT_MEDIA_KEY,
@@ -28,14 +32,14 @@ import {
   CreditCard,
   Printer,
   Check,
-  ScanLine,
   Loader2,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
+import { WaybillGalleryScanner } from './WaybillGalleryScanner';
 
 interface ConsignmentRegistrationModalProps {
   isOpen: boolean;
-  onClose: () => void;
+  onClose: (returnToDashboard?: boolean) => void;
   onSuccess?: () => void;
 }
 
@@ -135,10 +139,8 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   const [damagePhotos, setDamagePhotos] = useState<string[]>([]);
   const [photoProcessing, setPhotoProcessing] = useState(false);
 
-  const [scanningWaybill, setScanningWaybill] = useState(false);
-  const [scanError, setScanError] = useState<string | null>(null);
-  const [scanSuccessSummary, setScanSuccessSummary] = useState<string | null>(null);
-  const [scanWarnings, setScanWarnings] = useState<string[]>([]);
+  const [isScanningWaybill, setIsScanningWaybill] = useState(false);
+  const [scannerResetSignal, setScannerResetSignal] = useState(0);
   const [uncertainFields, setUncertainFields] = useState<string[]>([]);
 
   const [loading, setLoading] = useState(false);
@@ -154,31 +156,12 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   const pendingScrollRestoreRef = useRef<boolean>(false);
   const mediaHydratedRef = useRef<boolean>(false);
   const submittingRef = useRef<boolean>(false);
-  const scanInFlightRef = useRef<boolean>(false);
-  const scanAbortRef = useRef<AbortController | null>(null);
-  const waybillScanCacheRef = useRef<Map<string, any>>(new Map());
   const pendingClientOpIdRef = useRef<string>(`op_cng_${Date.now()}_${Math.floor(Math.random() * 10000)}`);
 
-  const scanInputRef = useRef<HTMLInputElement | null>(null);
   const parcelCameraInputRef = useRef<HTMLInputElement | null>(null);
   const parcelGalleryInputRef = useRef<HTMLInputElement | null>(null);
   const damageCameraInputRef = useRef<HTMLInputElement | null>(null);
   const damageGalleryInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    if (!isOpen && scanAbortRef.current) {
-      scanAbortRef.current.abort();
-      scanAbortRef.current = null;
-      scanInFlightRef.current = false;
-      setScanningWaybill(false);
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    return () => {
-      scanAbortRef.current?.abort();
-    };
-  }, []);
 
   const persistFieldsNow = useCallback(
     (scrollOverride?: number) => {
@@ -248,40 +231,103 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     void clearDraftMedia(CONSIGNMENT_DRAFT_MEDIA_KEY);
   }, []);
 
+  const writeExtractedDraftToSession = useCallback(
+    (draft: ExtractedWaybillDraft) => {
+      if (!isOpen || successCode) return;
+      const snapshot: ConsignmentDraftFields = {
+        senderName: draft.senderName,
+        senderPhone: draft.senderPhone,
+        receiverName: draft.receiverName,
+        receiverPhone: draft.receiverPhone,
+        driverName: draft.driverName,
+        driverPhone: draft.driverPhone,
+        vehicleNumber: draft.vehicleNumber,
+        fromCity: draft.fromCity,
+        toCity: draft.toCity,
+        driverLookupStatus: 'idle',
+        matchedDriver: null,
+        saveDriverToFleet,
+        parcelCount: draft.parcelCount,
+        storageLocation,
+        description: draft.description,
+        branchId,
+        waybillPaymentStatus: draft.waybillPaymentStatus,
+        waybillPrice: draft.waybillPrice,
+        storekeepingPaymentStatus: draft.storekeepingPaymentStatus,
+        storekeepingPrice: draft.storekeepingPrice,
+        isDamaged,
+        damageNotes,
+        scrollTop: savedScrollTopRef.current,
+      };
+      writeSessionJson(CONSIGNMENT_DRAFT_FIELDS_KEY, snapshot);
+    },
+    [isOpen, successCode, saveDriverToFleet, storageLocation, branchId, isDamaged, damageNotes]
+  );
+
+  const handleWaybillScanResult = useCallback(
+    (result: WaybillIntakeResult) => {
+      const d = result.extracted;
+      // Each scan resets scanned fields cleanly so previous waybill values never leak across parcels
+      setError(null);
+      setSenderName(d.senderName);
+      setSenderPhone(d.senderPhone);
+      setReceiverName(d.receiverName);
+      setReceiverPhone(d.receiverPhone);
+      setFromCity(d.fromCity);
+      setToCity(d.toCity);
+      setDriverName(d.driverName);
+      setDriverPhone(d.driverPhone);
+      setVehicleNumber(d.vehicleNumber);
+      setDriverLookupStatus('idle');
+      setMatchedDriver(null);
+      setDriverLookupError(null);
+      setParcelCount(d.parcelCount >= 1 ? d.parcelCount : 1);
+      setDescription(d.description);
+      setWaybillPaymentStatus(d.waybillPaymentStatus);
+      setWaybillPrice(d.waybillPrice);
+      setStorekeepingPaymentStatus(d.storekeepingPaymentStatus);
+      setStorekeepingPrice(d.storekeepingPrice);
+      setUncertainFields(result.uncertainFields);
+      pendingScrollRestoreRef.current = true;
+      writeExtractedDraftToSession(d);
+    },
+    [writeExtractedDraftToSession]
+  );
+
   const resetFormState = useCallback(() => {
+    setScannerResetSignal((n) => n + 1);
+    setIsScanningWaybill(false);
     pendingClientOpIdRef.current = `op_cng_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
     setSuccessCode(null);
     setSavedOffline(false);
     setRegisteredRecord(null);
     setError(null);
-    setSenderName('');
-    setSenderPhone('');
-    setReceiverName('');
-    setReceiverPhone('');
-    setFromCity('');
-    setToCity('');
-    setDriverName('');
-    setDriverPhone('');
-    setVehicleNumber('');
+    const blank = createBlankWaybillDraft();
+    setSenderName(blank.senderName);
+    setSenderPhone(blank.senderPhone);
+    setReceiverName(blank.receiverName);
+    setReceiverPhone(blank.receiverPhone);
+    setFromCity(blank.fromCity);
+    setToCity(blank.toCity);
+    setDriverName(blank.driverName);
+    setDriverPhone(blank.driverPhone);
+    setVehicleNumber(blank.vehicleNumber);
     setDriverLookupStatus('idle');
     setMatchedDriver(null);
     setDriverLookupError(null);
     setSaveDriverToFleet(true);
-    setParcelCount(1);
+    setParcelCount(blank.parcelCount);
     setStorageLocation('Front Shelf A1');
-    setDescription('');
+    setDescription(blank.description);
     setBranchId(user?.branchId || branches[0]?.id || '');
     setPhotos([]);
     setIsDamaged(false);
     setDamageNotes('');
     setDamagePhotos([]);
-    setWaybillPaymentStatus('');
-    setWaybillPrice('');
-    setStorekeepingPaymentStatus('');
-    setStorekeepingPrice('');
-    setScanError(null);
-    setScanSuccessSummary(null);
-    setScanWarnings([]);
+    setWaybillPaymentStatus(blank.waybillPaymentStatus);
+    setWaybillPrice(blank.waybillPrice);
+    setStorekeepingPaymentStatus(blank.storekeepingPaymentStatus);
+    setStorekeepingPrice(blank.storekeepingPrice);
     setUncertainFields([]);
     savedScrollTopRef.current = 0;
   }, [user?.branchId, branches]);
@@ -349,7 +395,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
       scrollContainerRef.current.scrollTop = savedScrollTopRef.current;
       pendingScrollRestoreRef.current = false;
     }
-  }, [photos, damagePhotos, scanningWaybill, photoProcessing]);
+  }, [photos, damagePhotos, isScanningWaybill, photoProcessing]);
 
   const handleModalScroll = () => {
     if (!scrollContainerRef.current) return;
@@ -368,11 +414,14 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     el.click();
   };
 
-  const handleIntentionalClose = () => {
+  const handleIntentionalClose = (e?: React.MouseEvent) => {
+    e?.preventDefault();
+    e?.stopPropagation();
     clearPersistedDraft();
     removeSessionKey(CONSIGNMENT_MODAL_OPEN_KEY);
     resetFormState();
-    onClose();
+    // Always return to the main dashboard when closing/cancelling registration or after generating a receipt/code
+    onClose(true);
   };
 
   if (!isOpen) return null;
@@ -535,229 +584,6 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     }
   };
 
-  const readSessionScanCache = (key: string) => {
-    const inMem = waybillScanCacheRef.current.get(key);
-    if (inMem) return inMem;
-    try {
-      const stored = readSessionJson<Record<string, any>>('stoqwise_waybill_scan_cache_v1');
-      if (stored && stored[key]) {
-        waybillScanCacheRef.current.set(key, stored[key]);
-        return stored[key];
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return null;
-  };
-
-  const writeSessionScanCache = (keys: string[], value: any) => {
-    for (const k of keys) {
-      if (waybillScanCacheRef.current.size >= 10) {
-        const oldestKey = waybillScanCacheRef.current.keys().next().value;
-        if (oldestKey) waybillScanCacheRef.current.delete(oldestKey);
-      }
-      waybillScanCacheRef.current.set(k, value);
-    }
-    try {
-      const existing = readSessionJson<Record<string, any>>('stoqwise_waybill_scan_cache_v1') || {};
-      for (const k of keys) {
-        existing[k] = value;
-      }
-      const allKeys = Object.keys(existing);
-      if (allKeys.length > 6) {
-        for (const dropKey of allKeys.slice(0, allKeys.length - 6)) {
-          delete existing[dropKey];
-        }
-      }
-      writeSessionJson('stoqwise_waybill_scan_cache_v1', existing);
-    } catch {
-      // ignore storage quota errors
-    }
-  };
-
-  const applyScannedWaybillData = (
-    data: any,
-    elapsedMs?: number,
-    sourceMode: 'cache' | 'on_device' | 'ocr_ai' | 'vision_ai' = 'vision_ai'
-  ) => {
-    const ext = data.extracted || {};
-    if (ext.senderName) setSenderName(String(ext.senderName));
-    if (ext.senderPhone) setSenderPhone(String(ext.senderPhone));
-    if (ext.receiverName) setReceiverName(String(ext.receiverName));
-    if (ext.receiverPhone) setReceiverPhone(String(ext.receiverPhone));
-    if (ext.fromCity) setFromCity(String(ext.fromCity));
-    if (ext.toCity) setToCity(String(ext.toCity));
-    if (ext.driverName) setDriverName(String(ext.driverName));
-    if (ext.driverPhone) setDriverPhone(String(ext.driverPhone));
-    if (ext.vehicleNumber) setVehicleNumber(String(ext.vehicleNumber).toUpperCase());
-    if (typeof ext.parcelCount === 'number' && ext.parcelCount >= 1) {
-      setParcelCount(Math.floor(ext.parcelCount));
-    }
-    if (typeof ext.description === 'string' && ext.description.trim()) {
-      setDescription(ext.description.trim());
-    }
-    if (ext.waybillPaymentStatus === 'paid' || ext.waybillPaymentStatus === 'not_paid') {
-      setWaybillPaymentStatus(ext.waybillPaymentStatus);
-    }
-    if (ext.waybillPrice !== null && ext.waybillPrice !== undefined && !isNaN(Number(ext.waybillPrice))) {
-      setWaybillPrice(String(ext.waybillPrice));
-    }
-    if (ext.storekeepingPaymentStatus === 'paid' || ext.storekeepingPaymentStatus === 'not_paid') {
-      setStorekeepingPaymentStatus(ext.storekeepingPaymentStatus);
-    }
-    if (
-      ext.storekeepingPrice !== null &&
-      ext.storekeepingPrice !== undefined &&
-      !isNaN(Number(ext.storekeepingPrice))
-    ) {
-      setStorekeepingPrice(String(ext.storekeepingPrice));
-    }
-
-    setUncertainFields(Array.isArray(data.uncertainFields) ? data.uncertainFields : []);
-    setScanWarnings(Array.isArray(data.warnings) ? data.warnings : []);
-
-    if (sourceMode === 'cache') {
-      setScanSuccessSummary('Loaded instant cached scan — review fields below and save.');
-    } else if (sourceMode === 'on_device' && typeof elapsedMs === 'number') {
-      setScanSuccessSummary(`Scanned on-device in ${(elapsedMs / 1000).toFixed(2)}s — review fields below and save.`);
-    } else if (typeof elapsedMs === 'number') {
-      setScanSuccessSummary(`Waybill scanned in ${(elapsedMs / 1000).toFixed(2)}s — review fields below and save.`);
-    } else {
-      setScanSuccessSummary('Waybill scanned — review fields below and save.');
-    }
-  };
-
-  const handleScanWaybillUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !user || scanInFlightRef.current) return;
-    if (scrollContainerRef.current) {
-      savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
-    }
-
-    const scanStart = performance.now();
-    const fileCacheKey = `${user.companyId}:${file.name}:${file.size}:${file.lastModified}`;
-    const cachedByFile = readSessionScanCache(fileCacheKey);
-    if (cachedByFile) {
-      setScanError(null);
-      applyScannedWaybillData(cachedByFile, performance.now() - scanStart, 'cache');
-      return;
-    }
-
-    scanInFlightRef.current = true;
-    setScanningWaybill(true);
-    setScanError(null);
-    setScanSuccessSummary(null);
-    setScanWarnings([]);
-    setUncertainFields([]);
-
-    const controller = new AbortController();
-    scanAbortRef.current = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), 6500);
-    let localFallback: { extracted: any; uncertainFields: string[]; warnings: string[]; populatedCount: number } | null = null;
-
-    try {
-      const prepared = await prepareWaybillScan(file);
-      localFallback = prepared.localResult;
-
-      // Avoid cloud AI round-trip when fast on-device OCR extracted core fields cleanly
-      if (prepared.localResult?.isHighConfidence) {
-        const localPayload = {
-          success: true,
-          extracted: prepared.localResult.extracted,
-          uncertainFields: [],
-          warnings: [],
-        };
-        writeSessionScanCache([fileCacheKey], localPayload);
-        applyScannedWaybillData(localPayload, performance.now() - scanStart, 'on_device');
-        return;
-      }
-
-      if (!navigator.onLine) {
-        if (prepared.localResult && prepared.localResult.populatedCount > 0) {
-          applyScannedWaybillData(
-            {
-              extracted: prepared.localResult.extracted,
-              uncertainFields: [],
-              warnings: ['Offline mode: partial fields extracted on-device. Please review before saving offline.'],
-            },
-            performance.now() - scanStart,
-            'on_device'
-          );
-          return;
-        }
-        throw new Error('Offline mode: unable to auto-read this photo offline. Enter details below and save — they will sync automatically.');
-      }
-
-      const compressedDataUrl = prepared.croppedDataUrl;
-      if (!compressedDataUrl) {
-        throw new Error('Could not read the uploaded waybill image.');
-      }
-
-      const payloadSig = `${user.companyId}:${compressedDataUrl.length}:${compressedDataUrl.slice(0, 96)}:${compressedDataUrl.slice(-96)}`;
-      const cachedByPayload = readSessionScanCache(payloadSig);
-      if (cachedByPayload) {
-        applyScannedWaybillData(cachedByPayload, performance.now() - scanStart, 'cache');
-        return;
-      }
-
-      const useTextOnlyFastPath = prepared.ocrText.trim().length >= 25;
-      const res = await fetch('/api/ai/scan-waybill', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': user.id,
-          'x-company-id': user.companyId,
-        },
-        signal: controller.signal,
-        body: JSON.stringify(
-          useTextOnlyFastPath
-            ? { ocrText: prepared.ocrText }
-            : {
-                imageDataUrl: compressedDataUrl,
-                mimeType: 'image/jpeg',
-                ocrText: prepared.ocrText || undefined,
-              }
-        ),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Waybill scan failed.');
-      }
-
-      writeSessionScanCache([fileCacheKey, payloadSig], data);
-      applyScannedWaybillData(
-        data,
-        performance.now() - scanStart,
-        useTextOnlyFastPath ? 'ocr_ai' : 'vision_ai'
-      );
-    } catch (err: any) {
-      if (localFallback && localFallback.populatedCount > 0) {
-        applyScannedWaybillData(
-          {
-            extracted: localFallback.extracted,
-            uncertainFields: [],
-            warnings: ['Network delayed — filled fields from fast on-device OCR. Please review before saving.'],
-          },
-          performance.now() - scanStart,
-          'on_device'
-        );
-      } else if (err?.name === 'AbortError') {
-        setScanError('Slow network detected — waybill scan timed out. Please retry or enter fields manually (you can still save offline).');
-      } else {
-        setScanError(err?.message || 'Unable to scan waybill image.');
-      }
-    } finally {
-      window.clearTimeout(timeoutId);
-      if (scanAbortRef.current === controller) {
-        scanAbortRef.current = null;
-      }
-      scanInFlightRef.current = false;
-      setScanningWaybill(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading || submittingRef.current) return;
@@ -768,12 +594,20 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
       return;
     }
 
+    if (waybillPrice.trim() && !waybillPaymentStatus) {
+      setError('Please select PAID or NOT PAID for Waybill Price (or click Clear).');
+      return;
+    }
     if (waybillPaymentStatus === 'not_paid' && (!waybillPrice.trim() || isNaN(Number(waybillPrice)) || Number(waybillPrice) < 0)) {
       setError('Please enter a valid numeric amount for Waybill Price, or choose PAID / clear selection.');
       return;
     }
     if (waybillPaymentStatus === 'paid' && waybillPrice.trim() && (isNaN(Number(waybillPrice)) || Number(waybillPrice) < 0)) {
       setError('Waybill paid amount must be a valid non-negative number.');
+      return;
+    }
+    if (storekeepingPrice.trim() && !storekeepingPaymentStatus) {
+      setError('Please select PAID or NOT PAID for Storekeeping Price (or click Clear).');
       return;
     }
     if (storekeepingPaymentStatus === 'not_paid' && (!storekeepingPrice.trim() || isNaN(Number(storekeepingPrice)) || Number(storekeepingPrice) < 0)) {
@@ -845,13 +679,17 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     'w-full px-3.5 py-2.5 min-h-[42px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-[#5C6F91] focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-2 focus:ring-[#2457D6]/20 transition-all';
 
   return (
-    <ModalPortal closeOnEscape={false} onClose={handleIntentionalClose}>
+    <ModalPortal closeOnEscape={false} onClose={() => handleIntentionalClose()}>
       <div
         role="dialog"
         aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
         className="fixed inset-0 z-[100] overflow-hidden bg-[#0B152A]/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
       >
-        <div className="bg-white rounded-none sm:rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden border-0 sm:border border-[#C5D6F5] h-[100dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="bg-white rounded-none sm:rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden border-0 sm:border border-[#C5D6F5] h-[100dvh] sm:h-auto sm:max-h-[90dvh] flex flex-col"
+        >
         {/* Deep Navy Architectural Modal Header */}
         <div className="bg-stoq-navy-mesh text-white px-5 sm:px-6 py-4 sm:py-5 flex items-center justify-between border-b border-white/10 shrink-0">
           <div>
@@ -933,7 +771,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                   onClick={handleIntentionalClose}
                   className="px-4 h-10 bg-[#EEF4FF] hover:bg-[#DCE6FA] border border-[#C5D6F5] text-[#101C36] rounded-xl font-semibold text-xs sm:text-sm transition-colors cursor-pointer"
                 >
-                  Done
+                  Cancel
                 </button>
               </div>
             </div>
@@ -955,76 +793,21 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                 </div>
               )}
 
-              {company?.aiScannerEnabled !== false && (
-                <div className="p-4 rounded-2xl bg-[#EEF4FF] border border-[#C5D6F5] space-y-3">
-                  <div>
-                    <p className="text-xs font-bold text-[#101C36] flex items-center gap-1.5">
-                      <ScanLine className="w-4 h-4 text-[#2457D6]" />
-                      <span>Scan Paper Waybill</span>
-                    </p>
-                    <p className="text-[11px] text-[#5C6F91] mt-0.5">
-                      Take a new photo or select an existing image of a handwritten or printed waybill to pre-fill fields for review before saving.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={scanningWaybill}
-                    onClick={() => triggerFilePicker(scanInputRef)}
-                    className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl text-xs font-bold text-white transition-all cursor-pointer ${
-                      scanningWaybill
-                        ? 'bg-slate-400 cursor-not-allowed'
-                        : 'bg-[#2457D6] hover:bg-[#1D46B8] shadow-xs'
-                    }`}
-                  >
-                    {scanningWaybill ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Scanning Waybill...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Camera className="w-4 h-4" />
-                        <span>Scan Waybill</span>
-                      </>
-                    )}
-                  </button>
-                  <input
-                    ref={scanInputRef}
-                    type="file"
-                    accept="image/*"
-                    disabled={scanningWaybill}
-                    onChange={handleScanWaybillUpload}
-                    className="hidden"
-                  />
-
-                  {scanError && (
-                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                      <span>{scanError}</span>
-                    </div>
-                  )}
-
-                  {scanSuccessSummary && !scanError && (
-                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
-                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>{scanSuccessSummary}</span>
-                    </div>
-                  )}
-
-                  {scanWarnings.length > 0 && (
-                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
-                      <p className="font-bold flex items-center gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                        <span>Please review highlighted fields before submitting</span>
-                      </p>
-                      <ul className="list-disc list-inside text-[11px] text-amber-800 space-y-0.5">
-                        {scanWarnings.map((w, idx) => (
-                          <li key={idx}>{w}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
+              {company?.aiScannerEnabled !== false && user && (
+                <WaybillGalleryScanner
+                  userId={user.id}
+                  companyId={user.companyId}
+                  isOpen={isOpen}
+                  resetSignal={scannerResetSignal}
+                  onScanResult={handleWaybillScanResult}
+                  onScanningChange={setIsScanningWaybill}
+                  onBeforeOpenGallery={() => {
+                    if (scrollContainerRef.current) {
+                      savedScrollTopRef.current = scrollContainerRef.current.scrollTop;
+                    }
+                    persistFieldsNow(savedScrollTopRef.current);
+                  }}
+                />
               )}
 
               {/* Branch & Shelf Location */}
@@ -1450,14 +1233,23 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-1">
                   {/* A. Waybill Price */}
                   <div className="space-y-2.5 p-3.5 rounded-2xl bg-[#EEF4FF]/60 border border-[#DCE6FA]">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-[#101C36]">A. Waybill Price</label>
-                      {waybillPaymentStatus && (
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-[#101C36] flex items-center flex-wrap gap-1.5">
+                        <span>A. Waybill Price</span>
+                        {isFieldUncertain('waybillPaymentStatus') && (
+                          <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                            Verify
+                          </span>
+                        )}
+                      </label>
+                      {(waybillPaymentStatus || waybillPrice.trim()) && (
                         <button
                           type="button"
                           onClick={() => {
                             setWaybillPaymentStatus('');
                             setWaybillPrice('');
+                            clearFieldUncertainty('waybillPaymentStatus');
+                            clearFieldUncertainty('waybillPrice');
                           }}
                           className="text-[11px] text-[#5C6F91] hover:text-rose-700 underline font-medium cursor-pointer"
                         >
@@ -1466,10 +1258,17 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       )}
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-white rounded-xl border border-[#C5D6F5]">
+                    <div
+                      className={`grid grid-cols-2 gap-1.5 p-1 bg-white rounded-xl border ${
+                        isFieldUncertain('waybillPaymentStatus')
+                          ? 'border-amber-500 ring-2 ring-amber-400/30 bg-amber-50/40'
+                          : 'border-[#C5D6F5]'
+                      }`}
+                    >
                       <button
                         type="button"
                         onClick={() => {
+                          clearFieldUncertainty('waybillPaymentStatus');
                           if (waybillPaymentStatus === 'paid') {
                             setWaybillPaymentStatus('');
                           } else {
@@ -1487,6 +1286,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       <button
                         type="button"
                         onClick={() => {
+                          clearFieldUncertainty('waybillPaymentStatus');
                           if (waybillPaymentStatus === 'not_paid') {
                             setWaybillPaymentStatus('');
                             setWaybillPrice('');
@@ -1504,12 +1304,19 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       </button>
                     </div>
 
-                    {(waybillPaymentStatus === 'paid' || waybillPaymentStatus === 'not_paid') && (
+                    {(waybillPaymentStatus === 'paid' || waybillPaymentStatus === 'not_paid' || waybillPrice.trim().length > 0) && (
                       <div className="space-y-1">
                         <label className="block text-[11px] font-medium text-[#2D3B55]">
                           {waybillPaymentStatus === 'not_paid'
                             ? 'Enter Waybill Amount Due (₦) *'
-                            : 'Waybill Amount Paid (₦ — Optional for Daily Accounting)'}
+                            : waybillPaymentStatus === 'paid'
+                              ? 'Waybill Amount Paid (₦ — Optional)'
+                              : 'Waybill Amount (₦) — select PAID or NOT PAID to save'}
+                          {isFieldUncertain('waybillPrice') && (
+                            <span className="ml-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                              Verify
+                            </span>
+                          )}
                         </label>
                         <div className="relative">
                           <span className="absolute left-3 top-2.5 text-[#5C6F91] text-sm font-bold">₦</span>
@@ -1524,7 +1331,9 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                               clearFieldUncertainty('waybillPrice');
                             }}
                             placeholder="e.g. 5000"
-                            className={`${inputClass} bg-white pl-8 font-bold tabular-nums`}
+                            className={`${inputClass} bg-white pl-8 font-bold tabular-nums ${
+                              isFieldUncertain('waybillPrice') ? 'border-amber-500 ring-2 ring-amber-400/30 bg-amber-50/40' : ''
+                            }`}
                           />
                         </div>
                       </div>
@@ -1533,14 +1342,23 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
 
                   {/* B. Storekeeping Price */}
                   <div className="space-y-2.5 p-3.5 rounded-2xl bg-[#EEF4FF]/60 border border-[#DCE6FA]">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-[#101C36]">B. Storekeeping Price</label>
-                      {storekeepingPaymentStatus && (
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-[#101C36] flex items-center flex-wrap gap-1.5">
+                        <span>B. Storekeeping Price</span>
+                        {isFieldUncertain('storekeepingPaymentStatus') && (
+                          <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                            Verify
+                          </span>
+                        )}
+                      </label>
+                      {(storekeepingPaymentStatus || storekeepingPrice.trim()) && (
                         <button
                           type="button"
                           onClick={() => {
                             setStorekeepingPaymentStatus('');
                             setStorekeepingPrice('');
+                            clearFieldUncertainty('storekeepingPaymentStatus');
+                            clearFieldUncertainty('storekeepingPrice');
                           }}
                           className="text-[11px] text-[#5C6F91] hover:text-rose-700 underline font-medium cursor-pointer"
                         >
@@ -1549,10 +1367,17 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       )}
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-white rounded-xl border border-[#C5D6F5]">
+                    <div
+                      className={`grid grid-cols-2 gap-1.5 p-1 bg-white rounded-xl border ${
+                        isFieldUncertain('storekeepingPaymentStatus')
+                          ? 'border-amber-500 ring-2 ring-amber-400/30 bg-amber-50/40'
+                          : 'border-[#C5D6F5]'
+                      }`}
+                    >
                       <button
                         type="button"
                         onClick={() => {
+                          clearFieldUncertainty('storekeepingPaymentStatus');
                           if (storekeepingPaymentStatus === 'paid') {
                             setStorekeepingPaymentStatus('');
                           } else {
@@ -1570,6 +1395,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       <button
                         type="button"
                         onClick={() => {
+                          clearFieldUncertainty('storekeepingPaymentStatus');
                           if (storekeepingPaymentStatus === 'not_paid') {
                             setStorekeepingPaymentStatus('');
                             setStorekeepingPrice('');
@@ -1587,12 +1413,19 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       </button>
                     </div>
 
-                    {(storekeepingPaymentStatus === 'paid' || storekeepingPaymentStatus === 'not_paid') && (
+                    {(storekeepingPaymentStatus === 'paid' || storekeepingPaymentStatus === 'not_paid' || storekeepingPrice.trim().length > 0) && (
                       <div className="space-y-1">
                         <label className="block text-[11px] font-medium text-[#2D3B55]">
                           {storekeepingPaymentStatus === 'not_paid'
                             ? 'Enter Storekeeping Amount Due (₦) *'
-                            : 'Storekeeping Amount Paid (₦ — Optional for Daily Accounting)'}
+                            : storekeepingPaymentStatus === 'paid'
+                              ? 'Storekeeping Amount Paid (₦ — Optional)'
+                              : 'Storekeeping Amount (₦) — select PAID or NOT PAID to save'}
+                          {isFieldUncertain('storekeepingPrice') && (
+                            <span className="ml-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                              Verify
+                            </span>
+                          )}
                         </label>
                         <div className="relative">
                           <span className="absolute left-3 top-2.5 text-[#5C6F91] text-sm font-bold">₦</span>
@@ -1607,7 +1440,9 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                               clearFieldUncertainty('storekeepingPrice');
                             }}
                             placeholder="e.g. 2000"
-                            className={`${inputClass} bg-white pl-8 font-bold tabular-nums`}
+                            className={`${inputClass} bg-white pl-8 font-bold tabular-nums ${
+                              isFieldUncertain('storekeepingPrice') ? 'border-amber-500 ring-2 ring-amber-400/30 bg-amber-50/40' : ''
+                            }`}
                           />
                         </div>
                       </div>
@@ -1790,7 +1625,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                 </button>
                 <button
                   type="submit"
-                  disabled={loading || photoProcessing}
+                  disabled={loading || photoProcessing || isScanningWaybill}
                   className="px-5 h-[42px] rounded-xl bg-gradient-to-r from-[#2457D6] to-[#1D46B8] hover:from-[#1D46B8] hover:to-[#101C36] text-white font-semibold text-sm transition-all disabled:opacity-50 cursor-pointer shadow-xs"
                 >
                   {loading ? 'Registering...' : 'Register Consignment'}

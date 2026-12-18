@@ -27,6 +27,8 @@ interface ConsignmentDetailModalProps {
   onOpenCollection: (consignment: Consignment) => void;
   onOpenDamage: (consignment: Consignment) => void;
   onOpenWhatsApp?: (consignment: Consignment) => void;
+  onConsignmentUpdated?: (consignment: Consignment) => void;
+  onNavigateToSettings?: (tab: 'company' | 'branches') => void;
 }
 
 export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
@@ -36,13 +38,23 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
   onOpenCollection,
   onOpenDamage,
   onOpenWhatsApp,
+  onConsignmentUpdated,
+  onNavigateToSettings,
 }) => {
   const { user, company } = useAuth();
-  const { updateConsignment, deleteConsignment, branches } = useSync();
+  const { updateConsignment, deleteConsignment, branches, refreshData } = useSync();
 
   const [owningCompany, setOwningCompany] = useState<Company | null>(company);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [showLocalWhatsAppModal, setShowLocalWhatsAppModal] = useState(false);
+  const [showArrivalConfirm, setShowArrivalConfirm] = useState(false);
+  const [arrivalBranchId, setArrivalBranchId] = useState('');
+  const [arrivalStorageLocation, setArrivalStorageLocation] = useState('');
+  const [arrivalIsDamaged, setArrivalIsDamaged] = useState(false);
+  const [arrivalDamageNotes, setArrivalDamageNotes] = useState('');
+  const [arrivalSaving, setArrivalSaving] = useState(false);
+  const [arrivalError, setArrivalError] = useState<string | null>(null);
+  const [arrivalSuccessNote, setArrivalSuccessNote] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
@@ -88,6 +100,12 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
         if (company) setOwningCompany(company);
       });
   }, [consignment, company, user]);
+
+  useEffect(() => {
+    setShowArrivalConfirm(false);
+    setArrivalError(null);
+    setArrivalSuccessNote(null);
+  }, [consignment?.id]);
 
   if (!isOpen || !consignment) return null;
 
@@ -148,6 +166,60 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
   const handlePrintPDF = () => {
     if (consignment) {
       generateConsignmentPDF(consignment, activeCompany);
+    }
+  };
+
+  const openConfirmArrival = () => {
+    setArrivalError(null);
+    setArrivalSuccessNote(null);
+    setArrivalBranchId(
+      consignment.destinationBranchId || user?.branchId || branches[0]?.id || ''
+    );
+    setArrivalStorageLocation('');
+    setArrivalIsDamaged(false);
+    setArrivalDamageNotes('');
+    setShowArrivalConfirm(true);
+  };
+
+  const handleConfirmArrivalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !consignment) return;
+    if (!arrivalStorageLocation.trim()) {
+      setArrivalError('Enter the storage shelf or bay location where this parcel is placed.');
+      return;
+    }
+    setArrivalError(null);
+    setArrivalSaving(true);
+    try {
+      const res = await fetch(`/api/consignments/${consignment.id}/confirm-arrival`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': user.id,
+          'x-company-id': user.companyId,
+        },
+        body: JSON.stringify({
+          destinationBranchId: arrivalBranchId || consignment.destinationBranchId || user.branchId || '',
+          storageLocation: arrivalStorageLocation.trim(),
+          isDamaged: arrivalIsDamaged,
+          damageNotes: arrivalDamageNotes.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.consignment) {
+        setArrivalError(data.error || 'Failed to confirm parcel arrival.');
+        return;
+      }
+      setShowArrivalConfirm(false);
+      setArrivalSuccessNote(
+        'Branch arrival confirmed and saved. Automatic arrival SMS job has been processed.'
+      );
+      onConsignmentUpdated?.(data.consignment);
+      await refreshData();
+    } catch {
+      setArrivalError('Network error while confirming arrival. Please try again.');
+    } finally {
+      setArrivalSaving(false);
     }
   };
 
@@ -237,6 +309,20 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                {consignment.status === 'dispatched' &&
+                  (user?.permissions.canRegister ||
+                    user?.permissions.canEdit ||
+                    user?.permissions.canCollect) && (
+                    <button
+                      type="button"
+                      onClick={openConfirmArrival}
+                      className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 bg-[#FF922E] hover:bg-[#ea7c17] text-[#101C36] px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Confirm Arrival &amp; Store</span>
+                    </button>
+                  )}
+
                 {consignment.remainingCount > 0 && user?.permissions.canCollect && (
                   <button
                     onClick={() => onOpenCollection(consignment)}
@@ -328,6 +414,107 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
               </div>
             </div>
           </div>
+
+          {arrivalSuccessNote && (
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{arrivalSuccessNote}</span>
+            </div>
+          )}
+
+          {showArrivalConfirm && (
+            <form
+              onSubmit={handleConfirmArrivalSubmit}
+              className="p-4 sm:p-5 rounded-2xl border border-[#FDBA74] bg-[#FFF7ED]/70 space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-bold text-[#101C36]">
+                  Confirm Destination Branch Arrival
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setShowArrivalConfirm(false)}
+                  className="text-xs font-semibold text-slate-500 hover:text-[#101C36] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              <p className="text-xs text-slate-600">
+                Recording physical arrival places this consignment into branch storage and automatically triggers the Branch Arrival SMS notification when Automated Message is active.
+              </p>
+
+              {arrivalError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium">
+                  {arrivalError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {branches.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-semibold text-[#101C36] mb-1">
+                      Arrival Branch *
+                    </label>
+                    <select
+                      value={arrivalBranchId}
+                      onChange={(e) => setArrivalBranchId(e.target.value)}
+                      className="w-full px-3 py-2 min-h-[40px] bg-white border border-[#C5D6F5] rounded-xl text-xs font-semibold text-[#101C36]"
+                    >
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} ({b.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#101C36] mb-1">
+                    Storage Shelf / Bay Location *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={arrivalStorageLocation}
+                    onChange={(e) => setArrivalStorageLocation(e.target.value)}
+                    placeholder="e.g. Shelf B-4, Arrival Bay"
+                    className="w-full px-3 py-2 min-h-[40px] bg-white border border-[#C5D6F5] rounded-xl text-xs text-[#101C36]"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#101C36] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={arrivalIsDamaged}
+                  onChange={(e) => setArrivalIsDamaged(e.target.checked)}
+                  className="w-4 h-4 accent-rose-600 rounded"
+                />
+                <span>Flag transit damage noticed on arrival</span>
+              </label>
+
+              {arrivalIsDamaged && (
+                <input
+                  type="text"
+                  value={arrivalDamageNotes}
+                  onChange={(e) => setArrivalDamageNotes(e.target.value)}
+                  placeholder="Describe arrival damage notes..."
+                  className="w-full px-3 py-2 min-h-[40px] bg-white border border-rose-300 rounded-xl text-xs text-[#101C36]"
+                />
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={arrivalSaving}
+                  className="px-4 py-2 min-h-[40px] rounded-xl bg-[#2457D6] hover:bg-[#1D46B8] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {arrivalSaving ? 'Confirming Arrival...' : 'Save Arrival & Store Parcel'}
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Edit Form or Clean Hairline Read-only Display */}
           {isEditing ? (
@@ -1071,6 +1258,7 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
           companyOverride={owningCompany}
           isOpen={showLocalWhatsAppModal}
           onClose={() => setShowLocalWhatsAppModal(false)}
+          onNavigateToSettings={onNavigateToSettings}
         />
       )}
       </div>

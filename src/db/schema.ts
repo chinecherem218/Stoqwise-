@@ -72,6 +72,7 @@ export const branches = pgTable('branches', {
   address: text('address').notNull().default(''),
   state: text('state').notNull().default('Lagos'),
   phone: text('phone').notNull().default(''),
+  isHeadquarters: boolean('is_headquarters').notNull().default(false),
   status: text('status').notNull().default('active'),
   createdAt: text('created_at').notNull(),
 });
@@ -976,3 +977,158 @@ export const stoqwiseGatewayConnections = pgTable('stoqwise_gateway_connections'
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+// ==========================================
+// STOQWISE–AUTOMATE (LLAMALAB AUTOMATE) TABLES
+// ==========================================
+
+export const automateDevices = pgTable('automate_devices', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  branchId: text('branch_id'),
+  deviceName: text('device_name').notNull(),
+  deviceModel: text('device_model'),
+  androidVersion: text('android_version'),
+  simCarrier: text('sim_carrier'),
+  simSlot: text('sim_slot'),
+  tokenHash: text('token_hash').unique(),
+  tokenPrefix: text('token_prefix'),
+  status: text('status').notNull().default('pending_auth'), // pending_auth | connected | disconnected | revoked
+  permissionsConfirmed: boolean('permissions_confirmed').notNull().default(false),
+  batteryLevel: integer('battery_level'),
+  networkType: text('network_type'),
+  lastPolledAt: text('last_polled_at'),
+  lastAuthenticatedAt: text('last_authenticated_at'),
+  lastSentAt: text('last_sent_at'),
+  lastError: text('last_error'),
+  disconnectedAt: text('disconnected_at'),
+  createdByUserId: text('created_by_user_id').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const automateJobs = pgTable('automate_jobs', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  branchId: text('branch_id'),
+  branchName: text('branch_name'),
+  deviceId: text('device_id'),
+  deviceName: text('device_name'),
+  consignmentId: text('consignment_id'),
+  waybillNumber: text('waybill_number').notNull(),
+  eventType: text('event_type').notNull(), // registration | dispatch | arrival | collection | test
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  recipientName: text('recipient_name').notNull().default(''),
+  recipientPhone: text('recipient_phone').notNull().default(''),
+  message: text('message').notNull(),
+  status: text('status').notNull().default('PENDING'), // PENDING | PROCESSING | SENT | FAILED | RETRYING
+  deliveryConfirmed: boolean('delivery_confirmed').notNull().default(false),
+  deliveryStatus: text('delivery_status').notNull().default('not_confirmed'), // not_confirmed | submitted_to_network | delivered_to_handset | failed
+  attemptCount: integer('attempt_count').notNull().default(0),
+  maxRetries: integer('max_retries').notNull().default(3),
+  leaseToken: text('lease_token'),
+  leaseExpiresAt: text('lease_expires_at'),
+  nextAttemptAt: text('next_attempt_at'),
+  failureReason: text('failure_reason'),
+  failureCode: text('failure_code'),
+  isTest: boolean('is_test').notNull().default(false),
+  processingStartedAt: text('processing_started_at'),
+  sentAt: text('sent_at'),
+  deliveredAt: text('delivered_at'),
+  failedAt: text('failed_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const automateJobAttempts = pgTable('automate_job_attempts', {
+  id: text('id').primaryKey(),
+  jobId: text('job_id')
+    .notNull()
+    .references(() => automateJobs.id, { onDelete: 'cascade' }),
+  companyId: text('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  deviceId: text('device_id'),
+  deviceName: text('device_name'),
+  attemptNumber: integer('attempt_number').notNull(),
+  triggerSource: text('trigger_source').notNull().default('automatic'), // automatic | auto_retry | manual_retry | test | lease_recovery
+  status: text('status').notNull(), // PROCESSING | SENT | DELIVERED | FAILED | TIMEOUT
+  errorCode: text('error_code'),
+  errorMessage: text('error_message'),
+  carrierReport: text('carrier_report'),
+  createdAt: text('created_at').notNull(),
+  completedAt: text('completed_at'),
+});
+
+export const automateFlowTemplates = pgTable('automate_flow_templates', {
+  id: text('id').primaryKey(),
+  fileName: text('file_name').notNull(),
+  mimeType: text('mime_type').notNull().default('application/octet-stream'),
+  sizeBytes: integer('size_bytes').notNull(),
+  sha256: text('sha256').notNull(),
+  contentBase64: text('content_base64').notNull(),
+  notes: text('notes'),
+  uploadedByUserId: text('uploaded_by_user_id'),
+  uploadedByName: text('uploaded_by_name'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+// ==========================================
+// FREE ANDROID SMS GATEWAY (sms-gate.app) TABLES
+// ==========================================
+
+export const smsGatewayConfigs = pgTable('sms_gateway_configs', {
+  companyId: text('company_id')
+    .primaryKey()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  username: text('username'),
+  passwordEncrypted: text('password_encrypted'),
+  passwordMasked: text('password_masked'),
+  autoSmsEnabled: boolean('auto_sms_enabled').notNull().default(false),
+  webhookSecret: text('webhook_secret'),
+  webhookSentId: text('webhook_sent_id'),
+  webhookFailedId: text('webhook_failed_id'),
+  webhookDeliveredId: text('webhook_delivered_id'),
+  webhookRegisteredUrl: text('webhook_registered_url'),
+  connectionStatus: text('connection_status').notNull().default('disconnected'), // disconnected | connected | error
+  ownerTestPhone: text('owner_test_phone'),
+  lastConnectedAt: text('last_connected_at'),
+  lastWebhookAt: text('last_webhook_at'),
+  lastError: text('last_error'),
+  updatedByUserId: text('updated_by_user_id'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const smsGatewayLogs = pgTable('sms_gateway_logs', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  branchId: text('branch_id'),
+  branchName: text('branch_name'),
+  consignmentId: text('consignment_id'),
+  waybillNumber: text('waybill_number').notNull(),
+  eventType: text('event_type').notNull(), // arrival | test
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  recipientName: text('recipient_name').notNull().default(''),
+  recipientPhone: text('recipient_phone').notNull().default(''),
+  messageBody: text('message_body').notNull(),
+  gatewayMessageId: text('gateway_message_id'),
+  status: text('status').notNull().default('PENDING'), // PENDING | SENT | DELIVERED | FAILED | CANCELLED | SKIPPED
+  errorMessage: text('error_message'),
+  attemptCount: integer('attempt_count').notNull().default(1),
+  isTest: boolean('is_test').notNull().default(false),
+  sentAt: text('sent_at'),
+  deliveredAt: text('delivered_at'),
+  failedAt: text('failed_at'),
+  cancelledAt: text('cancelled_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+

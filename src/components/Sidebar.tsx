@@ -34,7 +34,7 @@ export type NavTab =
   | 'world_search'
   | 'billing'
   | 'referrals'
-  | 'sms_centre'
+  | 'automated_message'
   | 'notifications'
   | 'management';
 
@@ -72,7 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const networkNav = [
     { id: 'drivers' as NavTab, label: 'Drivers & Fleet', icon: Truck },
     { id: 'receivers' as NavTab, label: 'Receivers History', icon: Users2 },
-    { id: 'sms_centre' as NavTab, label: 'SMS Centre', icon: MessageSquareText },
+    { id: 'automated_message' as NavTab, label: 'Automated Message', icon: MessageSquareText },
     { id: 'reports' as NavTab, label: 'Reports & Analytics', icon: BarChart3 },
     { id: 'world_search' as NavTab, label: 'World Search', icon: Globe },
     { id: 'billing' as NavTab, label: 'Subscription & Billing', icon: CreditCard },

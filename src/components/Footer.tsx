@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Mail, ShieldCheck } from 'lucide-react';
 
 interface FooterProps {
@@ -6,6 +6,41 @@ interface FooterProps {
 }
 
 export const Footer: React.FC<FooterProps> = ({ className = '' }) => {
+  const [apkChecking, setApkChecking] = useState(false);
+  const [apkMessage, setApkMessage] = useState<string | null>(null);
+
+  const handleFooterInstall = async () => {
+    if (apkChecking) return;
+    setApkChecking(true);
+    setApkMessage(null);
+    try {
+      const res = await fetch(`/api/app-release/latest?t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data?.downloadUrl) {
+        setApkMessage(
+          typeof data?.error === 'string' && data.error.trim()
+            ? data.error.trim()
+            : 'No STOQWISE Android APK release is currently available.'
+        );
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = String(data.downloadUrl);
+      link.download = String(data.fileName || 'Stoqwise.apk');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setApkMessage(`Downloading ${data.fileName || 'Stoqwise.apk'}…`);
+    } catch {
+      setApkMessage('Unable to reach release server. Please try again.');
+    } finally {
+      setApkChecking(false);
+    }
+  };
+
   return (
     <footer className={`bg-[#101C36] text-slate-300 relative overflow-hidden ${className}`}>
       {/* Refined Top Accent Hairline */}
@@ -83,10 +118,15 @@ export const Footer: React.FC<FooterProps> = ({ className = '' }) => {
         {/* Legal & Compliance Bar */}
         <div className="mt-10 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
           <p>© {new Date().getFullYear()} STOQWISE Transport Network. All rights reserved.</p>
-          <div className="flex flex-wrap items-center gap-3">
-            <a href="/downloads" className="text-slate-300 hover:text-white hover:underline transition-colors">
-              Android Apps
-            </a>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={apkChecking}
+              onClick={handleFooterInstall}
+              className="text-slate-300 hover:text-white hover:underline transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {apkChecking ? 'Checking release…' : 'Install STOQWISE'}
+            </button>
             <span className="text-slate-600">·</span>
             <a href="/terms" className="text-slate-300 hover:text-white hover:underline transition-colors">
               Terms of Service
@@ -99,6 +139,11 @@ export const Footer: React.FC<FooterProps> = ({ className = '' }) => {
             <span>Unique Waybill Code Guarantee</span>
           </div>
         </div>
+        {apkMessage && (
+          <p role="status" className="mt-3 text-center sm:text-right text-xs text-[#C5D6F5]">
+            {apkMessage}
+          </p>
+        )}
       </div>
     </footer>
   );

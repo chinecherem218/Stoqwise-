@@ -6,6 +6,8 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
+    // Serve compiled assets from the root of custom domain stoqwise.com.ng so nested SPA routes resolve cleanly.
+    base: '/',
     plugins: [
       react(),
       tailwindcss(),
@@ -47,7 +49,14 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/downloads\//, /^\/\.well-known\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/downloads\//,
+            /^\/\.well-known\//,
+            /^\/robots\.txt$/,
+            /^\/sitemap\.xml$/,
+            /\.apk$/i,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^\/api\/.*/i,
@@ -55,6 +64,10 @@ export default defineConfig(() => {
             },
             {
               urlPattern: /^\/downloads\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /\.apk(\?.*)?$/i,
               handler: 'NetworkOnly',
             },
             {

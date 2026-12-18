@@ -85,10 +85,11 @@ export const CustomerWaybillPortal: React.FC<CustomerWaybillPortalProps> = ({
       const prevTitle = document.title;
       document.title = 'Customer Waybill Portal – STOQWISE Transport Network';
 
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://stoqwise.com.ng';
       const canonicalEl = document.querySelector('link[rel="canonical"]');
-      const prevCanonical = canonicalEl?.getAttribute('href') || 'https://stoqwise.ai.studio/';
+      const prevCanonical = canonicalEl?.getAttribute('href') || `${origin}/`;
       if (canonicalEl) {
-        canonicalEl.setAttribute('href', 'https://stoqwise.ai.studio/portal');
+        canonicalEl.setAttribute('href', `${origin}/portal`);
       }
 
       const descEl = document.querySelector('meta[name="description"]');

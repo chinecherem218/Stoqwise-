@@ -269,6 +269,7 @@ export interface Branch {
   address: string;
   state: string;
   phone: string;
+  isHeadquarters?: boolean;
   status: 'active' | 'inactive';
   createdAt: string;
 }
@@ -375,18 +376,6 @@ export interface CollectionRecord {
   timestamp: string;
 }
 
-export interface SimpleDailyAccountingSummary {
-  date: string;
-  branchId: string;
-  goodsCollected: number;
-  collectionEventsCount: number;
-  waybillPaidNgn: number;
-  storekeepingPaidNgn: number;
-  totalMoneyPaidNgn: number;
-  goodsRemainingInStore: number;
-  activeStoreConsignmentsCount: number;
-}
-
 export interface DamageReport {
   id: string;
   companyId: string;
@@ -467,8 +456,8 @@ export interface PolicyAcceptanceRecord {
 }
 
 export const CURRENT_POLICY_VERSIONS = {
-  terms_of_service: '3.0',
-  privacy_policy: '3.0',
+  terms_of_service: '4.0',
+  privacy_policy: '4.0',
 } as const;
 
 // ==========================================
@@ -512,6 +501,7 @@ export const ALLOWED_SMS_TEMPLATE_VARIABLES = [
   'destination',
   'branch_address',
   'branch_phone',
+  'conditional_price_info',
   'transportation_price',
   'storekeeping_price',
   'total_amount',
@@ -917,3 +907,220 @@ export interface SmsDashboardOverview {
     sentLastMinute: number;
   };
 }
+
+// ==========================================
+// STOQWISE AUTOMATED MESSAGE (AUTOMATE) TYPES
+// ==========================================
+
+export type AutomateJobStatus = 'PENDING' | 'PROCESSING' | 'SENT' | 'FAILED' | 'RETRYING';
+
+export type AutomateDeliveryStatus =
+  | 'not_confirmed'
+  | 'submitted_to_network'
+  | 'delivered_to_handset'
+  | 'failed';
+
+export type AutomateDeviceStatus = 'pending_auth' | 'connected' | 'disconnected' | 'revoked';
+
+export interface AutomateDeviceRecord {
+  id: string;
+  companyId: string;
+  branchId?: string;
+  deviceName: string;
+  deviceModel?: string;
+  androidVersion?: string;
+  simCarrier?: string;
+  simSlot?: string;
+  tokenPrefix?: string;
+  status: AutomateDeviceStatus;
+  effectiveOnline: boolean;
+  permissionsConfirmed: boolean;
+  batteryLevel?: number;
+  networkType?: string;
+  lastPolledAt?: string;
+  lastAuthenticatedAt?: string;
+  lastSentAt?: string;
+  lastError?: string;
+  disconnectedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutomateSmsJobRecord {
+  id: string;
+  companyId: string;
+  branchId?: string;
+  branchName?: string;
+  deviceId?: string;
+  deviceName?: string;
+  consignmentId?: string;
+  waybillNumber: string;
+  eventType: SmsMessageEventType;
+  idempotencyKey: string;
+  recipientName: string;
+  recipientPhone: string;
+  message: string;
+  status: AutomateJobStatus;
+  deliveryConfirmed: boolean;
+  deliveryStatus: AutomateDeliveryStatus;
+  attemptCount: number;
+  maxRetries: number;
+  nextAttemptAt?: string;
+  failureReason?: string;
+  failureCode?: string;
+  isTest: boolean;
+  processingStartedAt?: string;
+  sentAt?: string;
+  deliveredAt?: string;
+  failedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutomateJobAttemptRecord {
+  id: string;
+  jobId: string;
+  deviceId?: string;
+  deviceName?: string;
+  attemptNumber: number;
+  triggerSource: string;
+  status: string;
+  errorCode?: string;
+  errorMessage?: string;
+  carrierReport?: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface AutomateFlowTemplateMeta {
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  updatedAt: string;
+  uploadedByName?: string;
+}
+
+export interface AutomateSetupBundle {
+  schemaVersion: 'stoqwise-automate-setup/v1';
+  companyId: string;
+  companyName: string;
+  deviceId: string;
+  deviceName: string;
+  baseUrl: string;
+  deviceToken: string;
+  authenticateUrl: string;
+  pollUrl: string;
+  reportUrl: string;
+  pollIntervalSeconds: number;
+}
+
+export interface AutomatedMessageDashboardData {
+  settings: SmsCompanySettings;
+  devices: AutomateDeviceRecord[];
+  activeDevice: AutomateDeviceRecord | null;
+  connectionStatus: 'connected' | 'offline' | 'pending_auth' | 'disconnected';
+  setupCompleted: boolean;
+  templates: SmsTemplateRecord[];
+  hqAddressMissing: boolean;
+  branchesMissingAddress: Array<{
+    id: string;
+    name: string;
+    code: string;
+    isHeadquarters: boolean;
+  }>;
+  flowFileAvailable: boolean;
+  flowFileMeta: AutomateFlowTemplateMeta | null;
+  endpoints: {
+    baseUrl: string;
+    authenticateUrl: string;
+    pollUrl: string;
+    reportUrl: string;
+    workflowDownloadUrl: string;
+    flowFileDownloadUrl: string;
+  };
+  stats: {
+    totalJobs: number;
+    pendingCount: number;
+    processingCount: number;
+    sentCount: number;
+    deliveredConfirmedCount: number;
+    failedCount: number;
+    retryingCount: number;
+  };
+}
+
+export type SmsGatewayLogStatus =
+  | 'PENDING'
+  | 'SENT'
+  | 'DELIVERED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'SKIPPED';
+
+export interface SmsGatewayConfigSummary {
+  companyId: string;
+  connectionStatus: 'disconnected' | 'connected' | 'error';
+  username?: string;
+  passwordMasked?: string;
+  hasPassword: boolean;
+  autoSmsEnabled: boolean;
+  ownerTestPhone?: string;
+  webhookRegistered: boolean;
+  webhookUrl?: string;
+  lastConnectedAt?: string;
+  lastWebhookAt?: string;
+  lastError?: string;
+}
+
+export interface SmsGatewayLogRecord {
+  id: string;
+  companyId: string;
+  branchId?: string;
+  branchName?: string;
+  consignmentId?: string;
+  waybillNumber: string;
+  eventType: string;
+  recipientName: string;
+  recipientPhone: string;
+  messageBody: string;
+  gatewayMessageId?: string;
+  status: SmsGatewayLogStatus;
+  errorMessage?: string;
+  attemptCount: number;
+  isTest: boolean;
+  sentAt?: string;
+  deliveredAt?: string;
+  failedAt?: string;
+  cancelledAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SmsGatewayDashboardData {
+  config: SmsGatewayConfigSummary;
+  settings: SmsCompanySettings;
+  templates: SmsTemplateRecord[];
+  localApkAvailable: boolean;
+  apkDownloadUrl: string;
+  officialApkUrl: string;
+  hqAddressMissing: boolean;
+  branchesMissingAddress: Array<{
+    id: string;
+    name: string;
+    code: string;
+    isHeadquarters: boolean;
+  }>;
+  stats: {
+    totalLogs: number;
+    pendingCount: number;
+    sentCount: number;
+    deliveredCount: number;
+    failedCount: number;
+    cancelledCount: number;
+    todayTotal?: number;
+    statsDate?: string;
+    timezone?: string;
+  };
+}
+
+

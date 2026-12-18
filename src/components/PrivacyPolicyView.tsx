@@ -7,15 +7,18 @@ interface LegalDocProps {
   onBack?: () => void;
 }
 
+const EFFECTIVE_DATE = 'December 17, 2026';
+
 export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
   useEffect(() => {
     const prevTitle = document.title;
     document.title = 'Privacy Policy – STOQWISE Transport Network';
 
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const canonicalEl = document.querySelector('link[rel="canonical"]');
-    const prevCanonical = canonicalEl?.getAttribute('href') || 'https://stoqwise.ai.studio/';
-    if (canonicalEl) {
-      canonicalEl.setAttribute('href', 'https://stoqwise.ai.studio/privacy');
+    const prevCanonical = canonicalEl?.getAttribute('href') || origin || '/';
+    if (canonicalEl && origin) {
+      canonicalEl.setAttribute('href', `${origin}/privacy`);
     }
 
     const descEl = document.querySelector('meta[name="description"]');
@@ -23,7 +26,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
     if (descEl) {
       descEl.setAttribute(
         'content',
-        'Read the STOQWISE Privacy Policy describing what account, parcel, payment proof, and referral payout data we collect, how it is protected, and your rights.'
+        'STOQWISE Privacy Policy aligned with the Nigeria Data Protection Act 2023 (NDPA 2023), explaining how we collect, process, store, and protect personal data.'
       );
     }
 
@@ -40,7 +43,6 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
 
   return (
     <div className="min-h-screen bg-[#EEF4FF]/60 bg-stoq-dots text-[#101C36] flex flex-col animate-stoq-fade">
-      {/* Top Navigation Bar */}
       <header className="bg-white/95 backdrop-blur-sm border-b border-[#DCE6FA] sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -50,6 +52,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                 onClick={onBack}
                 className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#EEF4FF] hover:bg-[#DCE6FA] text-[#101C36] border border-[#C5D6F5] transition-colors cursor-pointer"
                 title="Return"
+                aria-label="Return"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
@@ -63,187 +66,251 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
               <span className="font-bold text-lg tracking-tight text-[#101C36]">STOQWISE</span>
             </div>
             <span className="hidden sm:inline-block text-xs font-medium text-[#5C6F91] border-l border-[#DCE6FA] pl-3">
-              Privacy Documentation
+              Privacy Policy
             </span>
           </div>
-
-          <span className="font-mono text-xs font-semibold text-[#2457D6] tabular-nums">
-            Version {CURRENT_POLICY_VERSIONS.privacy_policy}
-          </span>
+          <a
+            href="/terms"
+            className="text-xs font-semibold text-[#2457D6] hover:text-[#1D46B8] hover:underline transition-colors whitespace-nowrap"
+          >
+            Terms of Service
+          </a>
         </div>
       </header>
 
-      {/* Deep Navy Header */}
-      <div className="bg-stoq-navy-mesh text-white border-b border-white/10 py-10 sm:py-12 px-4 sm:px-6 relative overflow-hidden">
-        <div className="max-w-4xl mx-auto space-y-3 relative z-10">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">
-            <Lock className="w-3.5 h-3.5" />
-            <span>Data Handling &amp; Protection Policy</span>
-          </div>
-          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white">Privacy Policy</h1>
-          <p className="text-sm sm:text-base text-[#DCE6FA] max-w-2xl leading-relaxed">
-            This Privacy Policy explains clearly what information STOQWISE collects, how it is used, stored, and protected, who can access it, and how you can contact us regarding your data.
-          </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 text-xs text-[#C5D6F5]">
-            <span className="flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#FF922E]" />
-              <strong className="text-white">Effective Date:</strong> November 29, 2026
-            </span>
-            <span className="text-white/30">·</span>
-            <span><strong className="text-white">Platform:</strong> STOQWISE Transport Network</span>
-            <span className="text-white/30">·</span>
-            <span className="font-mono text-[#C5D6F5]">https://stoqwise.ai.studio/privacy</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <main className="flex-1 max-w-4xl mx-auto w-full px-4 sm:px-6 py-8 sm:py-10">
-        <div className="bg-white rounded-3xl p-6 sm:p-10 shadow-sm border border-[#DCE6FA] space-y-8 text-sm sm:text-base leading-relaxed text-[#2D3B55]">
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">1. Scope</h2>
-            <p>
-              This Privacy Policy applies to transport company owners, staff users, referral partners, and parcel senders or receivers whose details are entered into STOQWISE through our web application, customer waybill portal, subscription billing workflows, and email verification system.
-            </p>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">2. Information STOQWISE Collects</h2>
-            <p>
-              We collect only the information submitted directly by users or generated by system operations to provide STOQWISE services:
-            </p>
-
-            <div className="space-y-4 pt-2">
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#EEF4FF]/70 border border-[#C5D6F5]">
-                <h3 className="font-bold text-[#101C36] text-sm mb-1">A. Company &amp; Account Information</h3>
-                <p className="text-xs sm:text-sm text-[#2D3B55]">
-                  Company name, permanent company code (e.g., CG-NG), state, terminal address, business contact email, business contact phone, branch details, staff full names, login email addresses, assigned roles, permissions, and salted cryptographic password hashes.
-                </p>
-              </div>
-
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#EEF4FF]/70 border border-[#C5D6F5]">
-                <h3 className="font-bold text-[#101C36] text-sm mb-1">B. Email Addresses &amp; Firebase Email Verification Data</h3>
-                <p className="text-xs sm:text-sm text-[#2D3B55]">
-                  Email addresses submitted during company registration, password recovery, staff onboarding, or email updates. Account registration and password recovery verify email ownership through Firebase Authentication identity tokens confirming verified email status.
-                </p>
-              </div>
-
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#EEF4FF]/70 border border-[#C5D6F5]">
-                <h3 className="font-bold text-[#101C36] text-sm mb-1">C. Parcel, Sender, Receiver, Fleet &amp; Waybill Information</h3>
-                <p className="text-xs sm:text-sm text-[#2D3B55]">
-                  Waybill codes, sender names and phone numbers, receiver names and phone numbers, origin and destination locations, cargo descriptions, parcel counts, storage locations, driver names and phone numbers, vehicle plate numbers, parcel and damage photos, collection logs, and missing parcel reports.
-                </p>
-              </div>
-
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#EEF4FF]/70 border border-[#C5D6F5]">
-                <h3 className="font-bold text-[#101C36] text-sm mb-1">D. Subscription Payment Evidence &amp; Billing Records</h3>
-                <p className="text-xs sm:text-sm text-[#2D3B55]">
-                  When submitting payment or receiving owner-recorded activation for STOQWISE Pro (Monthly or Annual plan), we store the selected billing cycle, duration, uploaded transfer screenshot image (or manual payment marker), transfer reference, notes, receiving bank details displayed at submission, company identifier, and verification status (pending, approved, or rejected).
-                </p>
-              </div>
-
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#EEF4FF]/70 border border-[#C5D6F5]">
-                <h3 className="font-bold text-[#101C36] text-sm mb-1">E. Referral Registration &amp; Payout Information</h3>
-                <p className="text-xs sm:text-sm text-[#2D3B55]">
-                  When a user applies to join the Referral Program, we collect their unique STOQWISE username, full legal name, telephone number, bank name, bank account name, bank account number, terms acceptance timestamp, generated referral code, referred company records, earned commission amounts, and manual payout status/date/reference.
-                </p>
-              </div>
-
-              <div className="p-4 sm:p-5 rounded-2xl bg-[#EEF4FF]/70 border border-[#C5D6F5]">
-                <h3 className="font-bold text-[#101C36] text-sm mb-1">F. Notifications, Audit Logs &amp; Policy Acceptance Records</h3>
-                <p className="text-xs sm:text-sm text-[#2D3B55]">
-                  Company operational audit trails, World Search logs, platform owner administrative change logs, in-app platform announcements with per-user read timestamps, and legal policy acceptance records capturing user ID, company ID, document type, document version, acceptance timestamp, IP address, and browser user agent.
-                </p>
-              </div>
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12">
+        <article className="bg-white rounded-3xl border border-[#DCE6FA] shadow-sm overflow-hidden">
+          <div className="bg-stoq-navy-mesh text-white px-6 sm:px-10 py-8 sm:py-10 border-b border-white/10">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-[#C5D6F5] mb-4">
+              <Lock className="w-3.5 h-3.5 text-[#FF922E]" />
+              <span>NDPA 2023 Compliant Notice · Version {CURRENT_POLICY_VERSIONS.privacy_policy}</span>
             </div>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">3. How We Use Information</h2>
-            <ul className="list-disc pl-6 space-y-2 text-[#2D3B55]">
-              <li>To verify user email addresses via Firebase Authentication and authenticate authorized access to company dashboards.</li>
-              <li>To register, store, dispatch, export, and record collection of parcels and waybills.</li>
-              <li>To enable exact waybill identification across participating carriers via World Search.</li>
-              <li>To manage dynamic free trials, manually verify Monthly or Annual STOQWISE Pro transfer receipts, and maintain active billing cycles.</li>
-              <li>To deliver platform-wide or company-specific operational announcements via the in-app notification bell and track read status.</li>
-              <li>To review referral applications, attribute referred company sign-ups, calculate referral commissions on approved payments, and track manual commission payouts.</li>
-              <li>To preserve audit trails and legal policy acceptance history.</li>
-            </ul>
-          </section>
-
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">4. Who Can Access Information &amp; Referral Bank Privacy</h2>
-            <p>
-              STOQWISE does not sell or rent user or company information to advertisers or third-party data brokers. Access to stored information follows these rules:
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+              STOQWISE Privacy Policy
+            </h1>
+            <p className="text-sm text-[#C5D6F5] mt-2 max-w-2xl leading-relaxed">
+              This Privacy Policy explains honestly and transparently what personal data STOQWISE collects, how it is processed across our web app, PWA, and Android distribution, who receives it, and your rights under the Nigeria Data Protection Act 2023 (NDPA 2023).
             </p>
-            <ul className="list-disc pl-6 space-y-2 text-[#2D3B55]">
-              <li><strong>Company Isolation:</strong> Company dashboards, staff lists, consignment lists, exports, and company-targeted announcements are scoped by company ID on the server so one transport company cannot view or modify another company&rsquo;s private records or private messages.</li>
-              <li><strong>World Search (Cross-Company Identification):</strong> Searching an exact, complete waybill code retrieves limited parcel identification details (originating company name and code, sender name and phone, receiver name and phone, cargo description, counts, origin/destination, status, and photos) to help station storekeepers identify incoming freight.</li>
-              <li><strong>Platform Owner Administration:</strong> Authorized STOQWISE platform owner administrators access platform analytics, company subscription status, submitted payment screenshots, referral applications, and commission ledgers through a private server-authenticated control room to verify payments, manage trials/pricing, send announcements, and settle referral payouts.</li>
-              <li><strong>Protection of Referral Payout Details:</strong> Referral bank account numbers, bank names, account names, and referrer contact phone numbers are restricted strictly to the referrer themselves and authorized STOQWISE platform owner administrators for commission management and payout verification. They are never shared with referred companies or other STOQWISE users.</li>
-            </ul>
-          </section>
+            <div className="flex flex-wrap items-center gap-4 mt-5 text-xs text-slate-300">
+              <span className="inline-flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-[#FF922E]" />
+                Effective Date: {EFFECTIVE_DATE}
+              </span>
+              <span className="text-white/30">·</span>
+              <span>Version {CURRENT_POLICY_VERSIONS.privacy_policy}</span>
+              <span className="text-white/30">·</span>
+              <span>Nigeria Data Protection Act 2023</span>
+            </div>
+          </div>
 
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">5. How Information Is Stored and Protected</h2>
-            <p>
-              STOQWISE implements the following technical safeguards in the application:
-            </p>
-            <ul className="list-disc pl-6 space-y-2 text-[#2D3B55]">
-              <li><strong>Password Hashing:</strong> User passwords and platform owner admin passwords are stored as salted cryptographic hashes generated with Node&rsquo;s <span className="font-mono text-xs bg-[#EEF4FF] px-1.5 py-0.5 rounded">scrypt</span> key derivation function and per-account random salts; plaintext passwords are never saved.</li>
-              <li><strong>Admin Session Hashing:</strong> Owner admin session tokens are stored as SHA-256 hashes on the server and kept only in active page memory on the client rather than browser local storage.</li>
-              <li><strong>Relational Database &amp; Parameterized Queries:</strong> Application records are stored in a managed PostgreSQL database accessed via parameterized Drizzle ORM queries, with server-side middleware enforcing company ownership, subscription status, and admin authorization.</li>
-              <li><strong>Transport Security:</strong> Connections to the live web application over <span className="font-mono text-xs">https://</span> use TLS transport security provided by the hosting platform.</li>
-            </ul>
-            <p className="text-xs sm:text-sm text-[#5C6F91]">
-              Note: STOQWISE does not claim third-party security certifications (such as ISO 27001 or SOC 2) or client-side end-to-end database field encryption beyond the server-side password, token hashing, access controls, and TLS protections described above.
-            </p>
-          </section>
+          <div className="px-6 sm:px-10 py-8 sm:py-10 space-y-8 text-sm text-[#2A3B5C] leading-relaxed">
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">1. Who We Are &amp; Data Controller vs. Processor Roles</h2>
+              <p>
+                STOQWISE operates the STOQWISE parcel management and storekeeping software platform. You can reach our privacy contact desk at{' '}
+                <a href="mailto:stoqwise@gmail.com" className="text-[#2457D6] font-semibold hover:underline">
+                  stoqwise@gmail.com
+                </a>{' '}
+                or{' '}
+                <a href="mailto:stoqgroups@gmail.com" className="text-[#2457D6] font-semibold hover:underline">
+                  stoqgroups@gmail.com
+                </a>
+                .
+              </p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>STOQWISE as Data Controller:</strong> For transport company registration details, staff user accounts, subscription payment proofs, referral partner payout records, policy acceptance logs, and platform security/audit records.
+                </li>
+                <li>
+                  <strong>STOQWISE as Data Processor:</strong> For sender, receiver, driver, and customer parcel records uploaded or entered by transport companies (including via the Customer Waybill Portal and waybill scanner). In these cases, the relevant transport company is the <strong>Data Controller</strong> responsible for determining why the data is collected and ensuring a lawful basis under the NDPA 2023.
+                </li>
+              </ul>
+            </section>
 
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">6. Data Retention and Deletion</h2>
-            <ul className="list-disc pl-6 space-y-2 text-[#2D3B55]">
-              <li><strong>Preservation on Trial or Subscription Expiry:</strong> Existing company profiles, parcel consignments, and waybill records remain stored after trial or STOQWISE Pro expiry so companies can continue viewing records and recording parcel collections.</li>
-              <li><strong>Deleted Staff Accounts:</strong> Removing an employee immediately revokes their account access while historical parcel manifests and audit log entries remain retained for operational and financial accountability.</li>
-              <li><strong>Deleted Consignments &amp; Code Registry:</strong> When a consignment is deleted by an authorized company user during an active trial or Pro plan, its waybill code is retained in the deleted-code registry so the same code is never reissued to another parcel.</li>
-              <li><strong>Manual Deletion Requests:</strong> Because STOQWISE preserves business manifests, payment logs, and policy acceptance records rather than running automatic background erasure schedules, requests to review, correct, or delete personal or company account data may be submitted directly to our support contacts below.</li>
-            </ul>
-          </section>
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">2. Personal Data We Collect</h2>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>Company &amp; Account Data:</strong> Company name, company code, branch names and collection addresses, staff full names, email addresses, usernames, phone numbers, assigned roles/permissions, and hashed passwords (we never store plaintext passwords).
+                </li>
+                <li>
+                  <strong>Consignment &amp; Parcel Data:</strong> Unique 6-character waybill codes, sender and receiver names and phone numbers, origin and destination cities/parks, parcel descriptions, package counts, storage shelf locations, Waybill Price and Storekeeping Price amounts/payment statuses, dispatch/arrival/collection timestamps, and any parcel or damage photographs explicitly uploaded by staff or customers.
+                </li>
+                <li>
+                  <strong>Fleet &amp; Driver Data:</strong> Driver names, phone numbers, and vehicle/plate numbers entered by the transport company.
+                </li>
+                <li>
+                  <strong>Waybill Scanner Images:</strong> When a storekeeper selects a paper waybill photo using the optional <strong>Scan Waybill</strong> button, the image is compressed/resized in the browser (where supported) and uploaded transiently to our server for OCR and AI text extraction. Waybill scan images are <strong>not</strong> stored in a permanent waybill-scan archive table; only an operational audit log entry (recording user, timestamp, extraction mode, and field count) is retained. Separate parcel or damage photos uploaded on the form <em>are</em> saved as part of the consignment record.
+                </li>
+                <li>
+                  <strong>Automated SMS Gateway Data:</strong> If a company enables SMS automation, we store the gateway configuration credentials (encrypted at rest using AES-256-GCM) and SMS delivery logs containing recipient name, recipient phone number, waybill code, message body, event type, and delivery status timestamps.
+                </li>
+                <li>
+                  <strong>Billing &amp; Referral Data:</strong> Subscription plan selections, transfer references, uploaded bank-transfer payment proof images, approval timestamps, and (for optional referral partners) bank name, account name, and account number. Referral bank payout details are visible only to the referral partner and STOQWISE platform administration.
+                </li>
+                <li>
+                  <strong>Audit &amp; Compliance Logs:</strong> Policy acceptance records capturing user ID, company ID, document type, version accepted, acceptance timestamp, IP address, and browser user agent, as well as operational activity logs (e.g., consignment creation, status updates, and scans).
+                </li>
+              </ul>
+            </section>
 
-          <section className="space-y-3 pb-6 border-b border-[#DCE6FA]">
-            <h2 className="text-xl font-bold text-[#101C36]">7. Your Rights and Policy Updates</h2>
-            <p>
-              You may request access to, correction of, or assistance regarding your account or personal information stored on STOQWISE by contacting us using the email addresses below. Company users can also update their STOQWISE username, verified email address, and company profile directly inside Management settings while active, and export parcel records to Excel during an active trial or Pro subscription.
-            </p>
-            <p>
-              When material changes are made to this Privacy Policy, the version number is updated and signed-in users are prompted to review and accept the new version before continuing to use protected features.
-            </p>
-          </section>
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">3. Lawful Bases &amp; How We Use Personal Data (NDPA 2023)</h2>
+              <p>Under Section 25 of the NDPA 2023, we process personal data only where a valid lawful basis applies:</p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>Performance of a Contract:</strong> To create and maintain company/staff accounts, generate waybill codes, track parcels across branches, issue PDF receipts, verify subscriptions, and pay referral commissions.
+                </li>
+                <li>
+                  <strong>Consent:</strong> Where you opt in to optional features such as uploading a waybill photo for AI/OCR scanning, enabling referral payouts, or receiving non-essential communications.
+                </li>
+                <li>
+                  <strong>Legal Obligation:</strong> To maintain policy acceptance audit records, comply with lawful requests from Nigerian authorities, and fulfill NDPA 2023 accountability duties.
+                </li>
+                <li>
+                  <strong>Legitimate Interests:</strong> To prevent duplicate registrations, detect fraudulent payment receipts or abuse, secure user accounts, and troubleshoot service reliability, balanced against your rights and freedoms.
+                </li>
+              </ul>
+              <p>We do <strong>not</strong> sell personal data or rent customer phone numbers to third-party marketers.</p>
+            </section>
 
-          {/* Contact Details */}
-          <section className="space-y-3 bg-[#EEF4FF] p-6 rounded-2xl border border-[#C5D6F5]">
-            <h2 className="text-lg font-bold text-[#101C36]">8. Contact STOQWISE About Your Information</h2>
-            <p className="text-xs sm:text-sm text-[#2D3B55]">
-              To ask questions about your privacy, request corrections, or submit data enquiries, please contact our designated desks:
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
-              <div className="p-3.5 bg-white rounded-xl border border-[#DCE6FA]">
-                <span className="font-bold text-[#5C6F91] uppercase tracking-wider block mb-1">General Enquiries</span>
-                <a href="mailto:stoqgroups@gmail.com" className="text-[#2457D6] font-semibold hover:underline flex items-center gap-1.5">
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">4. Automated Processing, AI &amp; OCR Transparency</h2>
+              <p>
+                Our optional waybill scanner combines Tesseract OCR with Google Gemini AI solely to pre-fill parcel intake fields faster. We send stateless extraction requests with server-side storage disabled (<span className="font-mono text-xs">store: false</span>) where supported by the Gemini API. However, the waybill image is transmitted to Google&apos;s API servers for inference. STOQWISE does not make automated decisions with legal or similarly significant effects without human involvement—a storekeeper must review and manually submit every parcel registration.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">5. Third-Party Service Providers &amp; Cross-Border Transfers</h2>
+              <p>
+                To run STOQWISE reliably, certain data is processed by external infrastructure providers whose servers may be located outside Nigeria:
+              </p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>Managed PostgreSQL Hosting:</strong> Stores company, staff, consignment, SMS log, billing, referral, and audit records.
+                </li>
+                <li>
+                  <strong>Firebase Authentication (Google LLC):</strong> Handles email verification links, password recovery emails, and identity token verification.
+                </li>
+                <li>
+                  <strong>Google Gemini API (Google LLC):</strong> Processes uploaded waybill images transiently when a storekeeper actively uses the optional <strong>Scan Waybill</strong> tool.
+                </li>
+                <li>
+                  <strong>Android SMS Gateway &amp; Telecom Carriers:</strong> When a company configures an external Android SMS gateway (such as <span className="font-mono text-xs">api.sms-gate.app</span>), recipient phone numbers and message text are relayed through that gateway to the company&apos;s own Android phone and Nigerian mobile network operator.
+                </li>
+                <li>
+                  <strong>GitHub Releases (GitHub, Inc.):</strong> Hosts the official Android APK release artifacts fetched through our backend server when a user clicks <strong>Install STOQWISE</strong>. No user personal account data is sent to GitHub during this check.
+                </li>
+              </ul>
+              <p>
+                Where personal data is transferred outside Nigeria, we take reasonable steps consistent with the NDPA 2023 (such as using reputable providers, encrypted HTTPS transport, minimizing transmitted fields, and disabling stateful AI prompt storage) to protect that data.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">6. Local Browser Storage, Cookies &amp; Offline PWA</h2>
+              <p>STOQWISE uses browser storage strictly for core app functionality—not third-party advertising trackers:</p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>localStorage:</strong> Stores your active user session metadata and UI preferences. (Platform owner admin session tokens are kept in page memory only and stored hashed on the server.)
+                </li>
+                <li>
+                  <strong>sessionStorage:</strong> Holds temporary form drafts while registering a parcel or company, plus short-lived deduplication records for recently scanned waybills within the active tab.
+                </li>
+                <li>
+                  <strong>IndexedDB:</strong> Caches offline consignment drafts, pending photo attachments, and offline sync queues so storekeepers can work during poor connectivity.
+                </li>
+                <li>
+                  <strong>Service Worker / Cache Storage:</strong> Caches static app assets and optional offline OCR language files so the PWA loads reliably and can perform basic on-device OCR when offline.
+                </li>
+              </ul>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">7. Security Safeguards (Honest Summary)</h2>
+              <p>We apply practical technical controls that are actively implemented in STOQWISE today:</p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>User and administrator passwords are hashed using Node.js <span className="font-mono text-xs">crypto.scrypt</span> with a unique random salt per account.</li>
+                <li>Platform administrator session tokens are stored as SHA-256 hashes on the server.</li>
+                <li>Saved SMS gateway credentials/secrets are encrypted at rest in the database using <strong>AES-256-GCM</strong>.</li>
+                <li>Database queries use parameterized queries via Drizzle ORM to guard against SQL injection.</li>
+                <li>Role-based permissions and company-scoped access checks isolate each transport company&apos;s operational records (aside from exact 6-character code lookups in World Search).</li>
+                <li>API keys and integration tokens (such as Gemini and optional GitHub credentials) are kept strictly on the server and never sent to browsers.</li>
+              </ul>
+              <p className="text-xs text-[#5C6F91] bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <strong>Transparency Note:</strong> No online system is completely immune to risk. STOQWISE does not currently claim ISO 27001 or SOC 2 certification, and general consignment text fields (such as parcel descriptions and customer names) are stored in standard managed database tables rather than client-side end-to-end encrypted storage.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">8. Data Retention &amp; Deletion</h2>
+              <p>
+                We retain account, parcel, SMS log, billing, and audit records for as long as the transport company&apos;s account remains active (including during expired subscription custody mode so existing parcels can still be verified and collected) or as needed to resolve disputes and meet legal obligations. STOQWISE does not currently run an automated background erasure schedule for expired accounts; instead, account owners or authorized data subjects may request deletion manually by emailing{' '}
+                <a href="mailto:stoqwise@gmail.com" className="text-[#2457D6] font-semibold hover:underline">
+                  stoqwise@gmail.com
+                </a>
+                .
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">9. Personal Data Breach Notification</h2>
+              <p>
+                In the event of a confirmed personal data breach likely to result in a risk to individuals&apos; rights and freedoms, STOQWISE will investigate promptly, take steps to contain the incident, notify affected transport companies (and, where required as a Data Controller under the NDPA 2023, notify the <strong>Nigeria Data Protection Commission (NDPC)</strong> within 72 hours of becoming aware of the breach, and affected individuals without undue delay where high risk exists).
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">10. Your Rights Under the NDPA 2023</h2>
+              <p>Subject to lawful exceptions and identity verification, you have the right to:</p>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li><strong>Access:</strong> Request confirmation of whether we process your personal data and obtain a copy of it.</li>
+                <li><strong>Rectification:</strong> Request correction of inaccurate or incomplete personal data.</li>
+                <li><strong>Erasure:</strong> Request deletion of personal data where it is no longer necessary or where no lawful basis remains.</li>
+                <li><strong>Restriction of Processing:</strong> Request that we limit how your data is used in specified circumstances.</li>
+                <li><strong>Data Portability:</strong> Request your data in a structured, commonly used, machine-readable format (companies can also export parcel data directly to Excel).</li>
+                <li><strong>Objection &amp; Withdrawal of Consent:</strong> Object to processing based on legitimate interests or withdraw consent where processing relies on consent.</li>
+                <li><strong>Human Review:</strong> Request human review of any automated processing output (already built into our waybill scanner workflow).</li>
+                <li>
+                  <strong>Right to Lodge a Complaint:</strong> If you believe your privacy rights have been infringed and we have not resolved your concern, you may lodge a complaint with the{' '}
+                  <strong>Nigeria Data Protection Commission (NDPC)</strong> (Nigeria&apos;s supervisory authority established under the NDPA 2023, via <span className="font-medium">ndpc.gov.ng</span> or <span className="font-medium">info@ndpc.gov.ng</span>).
+                </li>
+              </ul>
+              <p className="text-xs text-[#5C6F91]">
+                If you are a parcel sender or receiver seeking access to or deletion of shipment records held by a specific transport company, please contact that transport company first (as the Data Controller), or email us and we will help direct your request.
+              </p>
+            </section>
+
+            <section className="space-y-2.5">
+              <h2 className="text-lg font-bold text-[#101C36]">11. Children&apos;s Privacy &amp; Policy Updates</h2>
+              <p>
+                STOQWISE is a business-to-business logistics tool and is not intended for individuals under 18 years of age. We may update this Privacy Policy from time to time to reflect operational, technical, or legal changes. Whenever we issue a new version, we update the effective date and version number above and require authenticated users to review and accept the updated policy.
+              </p>
+            </section>
+
+            <section className="pt-4 border-t border-[#DCE6FA] space-y-2">
+              <h2 className="text-lg font-bold text-[#101C36]">12. Privacy Contact</h2>
+              <p>To exercise your NDPA 2023 rights or ask questions about this Privacy Policy:</p>
+              <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                <a
+                  href="mailto:stoqwise@gmail.com"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs font-semibold text-[#101C36] hover:border-[#2457D6] transition-colors"
+                >
                   <Mail className="w-4 h-4 text-[#2457D6]" />
-                  <span>stoqgroups@gmail.com</span>
+                  <span>Privacy &amp; Deletion Requests: stoqwise@gmail.com</span>
+                </a>
+                <a
+                  href="mailto:stoqgroups@gmail.com"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs font-semibold text-[#101C36] hover:border-[#2457D6] transition-colors"
+                >
+                  <Mail className="w-4 h-4 text-[#FF922E]" />
+                  <span>General Enquiries: stoqgroups@gmail.com</span>
                 </a>
               </div>
-              <div className="p-3.5 bg-white rounded-xl border border-[#DCE6FA]">
-                <span className="font-bold text-[#5C6F91] uppercase tracking-wider block mb-1">Complaints &amp; Customer Support</span>
-                <a href="mailto:stoqwise@gmail.com" className="text-rose-600 font-semibold hover:underline flex items-center gap-1.5">
-                  <Mail className="w-4 h-4 text-rose-500" />
-                  <span>stoqwise@gmail.com</span>
-                </a>
-              </div>
-            </div>
-          </section>
-        </div>
+            </section>
+          </div>
+        </article>
       </main>
 
       <Footer />

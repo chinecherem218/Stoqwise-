@@ -396,3 +396,340 @@ export async function streamGithubReleaseApk(
     clearTimeout(timer);
   }
 }
+
+export function getConfiguredGithubWebUrl(): string {
+  const repo = getConfiguredGithubRepo() || 'chinecherem218/Stoqwise-';
+  return `https://github.com/${repo}`;
+}
+
+export interface GithubMainApkAsset {
+  id: number;
+  name: string;
+  size: number;
+  browser_download_url: string;
+}
+
+export type ResolveMainApkResult =
+  | {
+      ok: true;
+      repo: string;
+      releaseTag: string;
+      releaseName: string;
+      publishedAt: string;
+      assetId: number;
+      assetName: string;
+      downloadFileName: string;
+      sizeBytes: number;
+    }
+  | {
+      ok: false;
+      code:
+        | 'invalid_repo'
+        | 'repo_or_release_not_found'
+        | 'no_main_apk'
+        | 'rate_limited'
+        | 'auth_required'
+        | 'network_error';
+      status: number;
+      message: string;
+    };
+
+const EXCLUDED_APK_TOKENS = [
+  'sms',
+  'gateway',
+  'smsgateway',
+  'companion',
+  'androidtest',
+  'unit-test',
+  'unittest',
+];
+
+function scoreMainApkName(name: string): number {
+  const lower = name.trim().toLowerCase();
+  if (!lower.endsWith('.apk')) return -1;
+  if (EXCLUDED_APK_TOKENS.some((tok) => lower.includes(tok))) return -1;
+
+  if (lower === 'stoqwise-main-release.apk') return 100;
+  if (lower === 'stoqwise.apk') return 95;
+  if (lower === 'stoqwise-release.apk') return 92;
+  if (lower.startsWith('stoqwise-main') && lower.includes('release')) return 90;
+  if (lower.startsWith('stoqwise-main')) return 85;
+  if (lower.startsWith('stoqwise') && !lower.includes('debug')) return 80;
+  if (lower === 'app-release.apk') return 70;
+  if (lower.includes('release') && !lower.includes('debug')) return 60;
+  if (!lower.includes('debug')) return 50;
+  return 20;
+}
+
+export function selectMainStoqwiseApkAsset(
+  assets: Array<Pick<GithubReleaseAsset, 'id' | 'name' | 'size' | 'browser_download_url'>>
+): GithubMainApkAsset | null {
+  if (!Array.isArray(assets) || assets.length === 0) return null;
+  let best: GithubMainApkAsset | null = null;
+  let bestScore = -1;
+
+  for (const asset of assets) {
+    if (!asset || typeof asset.name !== 'string') continue;
+    if (typeof asset.size !== 'number' || asset.size < 50_000) continue;
+    const score = scoreMainApkName(asset.name);
+    if (score > bestScore) {
+      bestScore = score;
+      best = {
+        id: Number(asset.id),
+        name: asset.name,
+        size: asset.size,
+        browser_download_url: String(asset.browser_download_url || ''),
+      };
+    }
+  }
+
+  return best;
+}
+
+function sanitizeApkDownloadName(rawName: string): string {
+  const cleaned = rawName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^_+/, '');
+  if (!cleaned || !cleaned.toLowerCase().endsWith('.apk')) return 'Stoqwise.apk';
+  return cleaned;
+}
+
+let latestMainApkCache: { repo: string; fetchedAt: number; result: ResolveMainApkResult } | null = null;
+const LATEST_MAIN_APK_CACHE_MS = 10_000;
+
+export async function resolveLatestMainStoqwiseApkRelease(
+  forceRefresh = false
+): Promise<ResolveMainApkResult> {
+  const repo = getConfiguredGithubRepo();
+  if (!repo) {
+    return {
+      ok: false,
+      code: 'invalid_repo',
+      status: 500,
+      message: 'STOQWISE release repository configuration is invalid.',
+    };
+  }
+
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    latestMainApkCache &&
+    latestMainApkCache.repo === repo &&
+    latestMainApkCache.result.ok &&
+    now - latestMainApkCache.fetchedAt < LATEST_MAIN_APK_CACHE_MS
+  ) {
+    return latestMainApkCache.result;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9_000);
+
+  try {
+    const candidates: GithubReleasePayload[] = [];
+    let latestStatus = 0;
+
+    const latestRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+      headers: buildGithubApiHeaders('application/vnd.github+json'),
+      signal: controller.signal,
+    });
+    latestStatus = latestRes.status;
+
+    if (latestRes.ok) {
+      const latest = (await latestRes.json()) as GithubReleasePayload;
+      if (latest && !latest.draft && !latest.prerelease) {
+        candidates.push(latest);
+      }
+    } else if (latestRes.status === 401) {
+      return {
+        ok: false,
+        code: 'auth_required',
+        status: 503,
+        message: 'STOQWISE release download is temporarily unavailable because GitHub authentication failed on the server.',
+      };
+    } else if (latestRes.status === 403) {
+      const remaining = latestRes.headers.get('x-ratelimit-remaining');
+      return {
+        ok: false,
+        code: 'rate_limited',
+        status: 503,
+        message:
+          remaining === '0'
+            ? 'GitHub release check limit was reached temporarily. Please wait a minute and try again.'
+            : 'Access to the STOQWISE GitHub release repository is currently restricted.',
+      };
+    }
+
+    // If /releases/latest had no usable main APK or returned 404, inspect recent published releases
+    const hasMainInLatest =
+      candidates.length > 0 && Boolean(selectMainStoqwiseApkAsset(candidates[0].assets || []));
+
+    if (!hasMainInLatest) {
+      const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=10`, {
+        headers: buildGithubApiHeaders('application/vnd.github+json'),
+        signal: controller.signal,
+      });
+
+      if (listRes.ok) {
+        const list = (await listRes.json()) as GithubReleasePayload[];
+        if (Array.isArray(list)) {
+          for (const rel of list) {
+            if (!rel || rel.draft || rel.prerelease) continue;
+            if (!candidates.some((c) => c.id === rel.id)) {
+              candidates.push(rel);
+            }
+          }
+        }
+      } else if (listRes.status === 404 && latestStatus === 404) {
+        const hasToken = Boolean(getConfiguredGithubToken());
+        return {
+          ok: false,
+          code: 'repo_or_release_not_found',
+          status: 404,
+          message: hasToken
+            ? 'No published STOQWISE release was found yet on GitHub. Please publish a release containing the main STOQWISE APK.'
+            : 'No published STOQWISE release is currently accessible. If the repository is private, add GITHUB_TOKEN on the server or make the repository public with a published release.',
+        };
+      } else if (listRes.status === 403) {
+        return {
+          ok: false,
+          code: 'rate_limited',
+          status: 503,
+          message: 'GitHub release check limit was reached temporarily. Please wait a minute and try again.',
+        };
+      }
+    }
+
+    if (candidates.length === 0) {
+      return {
+        ok: false,
+        code: 'repo_or_release_not_found',
+        status: 404,
+        message: 'No published STOQWISE Android release is available yet. Please check back soon.',
+      };
+    }
+
+    for (const rel of candidates) {
+      const mainAsset = selectMainStoqwiseApkAsset(rel.assets || []);
+      if (mainAsset) {
+        const result: ResolveMainApkResult = {
+          ok: true,
+          repo,
+          releaseTag: String(rel.tag_name || 'latest'),
+          releaseName: String(rel.name || rel.tag_name || 'STOQWISE Release'),
+          publishedAt: String(rel.published_at || rel.created_at || new Date().toISOString()),
+          assetId: mainAsset.id,
+          assetName: mainAsset.name,
+          downloadFileName: sanitizeApkDownloadName(mainAsset.name),
+          sizeBytes: mainAsset.size,
+        };
+        latestMainApkCache = { repo, fetchedAt: now, result };
+        return result;
+      }
+    }
+
+    const sawSmsGatewayOnly = candidates.some((rel) =>
+      (rel.assets || []).some((a) => {
+        const lower = String(a?.name || '').toLowerCase();
+        return lower.endsWith('.apk') && (lower.includes('sms') || lower.includes('gateway'));
+      })
+    );
+
+    return {
+      ok: false,
+      code: 'no_main_apk',
+      status: 404,
+      message: sawSmsGatewayOnly
+        ? 'The latest GitHub release only contains the SMS Gateway APK. The main STOQWISE Android APK has not been uploaded to this release yet.'
+        : 'No valid main STOQWISE Android APK was found in the latest published GitHub release.',
+    };
+  } catch {
+    return {
+      ok: false,
+      code: 'network_error',
+      status: 502,
+      message: 'Could not connect to GitHub Releases right now. Please check your connection and try again.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function streamGithubAssetById(
+  assetId: number,
+  downloadFilename: string,
+  expectedSizeBytes: number | undefined,
+  res: Response
+): Promise<{ ok: boolean; status?: number; message?: string }> {
+  const repo = getConfiguredGithubRepo();
+  if (!repo) {
+    return { ok: false, status: 500, message: 'STOQWISE release repository configuration is invalid.' };
+  }
+  if (!Number.isSafeInteger(assetId) || assetId <= 0) {
+    return { ok: false, status: 400, message: 'Invalid release asset identifier.' };
+  }
+
+  const safeName = sanitizeApkDownloadName(downloadFilename);
+  const assetApiUrl = `https://api.github.com/repos/${repo}/releases/assets/${assetId}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 180_000);
+
+  try {
+    const first = await fetch(assetApiUrl, {
+      headers: buildGithubApiHeaders('application/octet-stream'),
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+
+    let binaryRes: globalThis.Response;
+    if (first.status >= 300 && first.status < 400) {
+      const location = first.headers.get('location') || '';
+      if (!isAllowedGithubDownloadHost(location)) {
+        return { ok: false, status: 502, message: 'Blocked unexpected APK download redirect host.' };
+      }
+      // Never forward GitHub Authorization header to redirected storage hosts
+      binaryRes = await fetch(location, {
+        headers: { 'User-Agent': 'STOQWISE-Platform/1.0' },
+        signal: controller.signal,
+      });
+    } else {
+      binaryRes = first;
+    }
+
+    if (!binaryRes.ok || !binaryRes.body) {
+      return {
+        ok: false,
+        status: binaryRes.status === 404 ? 404 : 502,
+        message: 'The STOQWISE APK file could not be downloaded from the release server.',
+      };
+    }
+
+    const contentLength =
+      binaryRes.headers.get('content-length') ||
+      (expectedSizeBytes && expectedSizeBytes > 0 ? String(expectedSizeBytes) : '');
+
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    if (contentLength) {
+      res.setHeader('Content-Length', contentLength);
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+
+    const nodeStream = Readable.fromWeb(binaryRes.body as any);
+    await new Promise<void>((resolve, reject) => {
+      nodeStream.on('error', reject);
+      res.on('close', resolve);
+      res.on('finish', resolve);
+      nodeStream.pipe(res);
+    });
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      message: 'APK download was interrupted while fetching from GitHub. Please try again.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+

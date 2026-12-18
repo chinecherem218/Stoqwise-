@@ -1,12 +1,39 @@
 import { ALLOWED_SMS_TEMPLATE_VARIABLES, SmsEventType } from '../types.ts';
+import { normalizeReceiverName } from './collectionAddressUtils.ts';
+
+export const PREVIOUS_DEFAULT_ARRIVAL_TEMPLATE = `Hello {{customer_name}},
+
+Your parcel has arrived at {{company_name}}.
+
+Your waybill number is {{waybill_number}}.
+
+Please collect your parcel at our branch:
+
+Branch Address: {{branch_address}}
+
+Please present your waybill number when collecting your parcel.
+
+Thank you for choosing us.`;
 
 export const DEFAULT_SMS_TEMPLATES: Record<SmsEventType, string> = {
   registration:
     'Hello {{customer_name}}, your parcel ({{parcel_description}}) with Waybill {{waybill_number}} to {{destination}} has been registered at {{company_name}} ({{branch_name}}). Transport: {{transportation_price}}. Storekeeping: {{storekeeping_price}}. Support: {{branch_phone}}.',
   dispatch:
     'Hello {{customer_name}}, your parcel with Waybill {{waybill_number}} from {{company_name}} ({{branch_name}}) has been dispatched to {{destination}}. Total charges: {{total_amount}}. Enquiries: {{branch_phone}}.',
-  arrival:
-    'Hello {{customer_name}}, your parcel ({{waybill_number}}) has arrived at {{company_name}} - {{branch_name}} ({{branch_address}}). Transport: {{transportation_price}}, Storekeeping: {{storekeeping_price}}. Call {{branch_phone}} for collection.',
+  arrival: `Hello {{customer_name}},
+
+Your parcel has arrived at {{company_name}}.
+
+Your waybill number is {{waybill_number}}.
+
+Please collect your parcel at our branch:
+
+Branch Address: {{branch_address}}
+{{conditional_price_info}}
+
+Please present your waybill number when collecting your parcel.
+
+Thank you for choosing us.`,
   collection:
     'Hello {{customer_name}}, your parcel with Waybill {{waybill_number}} has been collected at {{company_name}} ({{branch_name}}). Thank you for using {{company_name}}.',
 };
@@ -95,21 +122,7 @@ export function validateSmsTemplateVariables(
 }
 
 export function normalizeReceiverNameForSms(rawName?: string | null): string {
-  const clean = (rawName || '').trim();
-  if (!clean) return '';
-  const lower = clean.toLowerCase();
-  if (
-    lower === 'to be collected' ||
-    lower === 'unspecified receiver' ||
-    lower === 'unspecified' ||
-    lower === 'n/a' ||
-    lower === 'none' ||
-    lower === 'unknown' ||
-    lower === 'customer'
-  ) {
-    return '';
-  }
-  return clean;
+  return normalizeReceiverName(rawName);
 }
 
 export interface SmsTemplateContext {
@@ -121,9 +134,37 @@ export interface SmsTemplateContext {
   destination: string;
   branch_address: string;
   branch_phone: string;
+  conditional_price_info?: string;
   transportation_price: string;
   storekeeping_price: string;
   total_amount: string;
+}
+
+/**
+ * Formats Waybill Price and Store-Keeping Price for SMS notifications.
+ * Only prices strictly > 0 are rendered; missing, null, undefined, NaN, or 0 values
+ * are completely omitted (never renders "Not set" or "₦0").
+ */
+export function buildConditionalPriceInfo(params: {
+  waybillPrice?: number | null;
+  storekeepingPrice?: number | null;
+}): string {
+  const lines: string[] = [];
+  if (
+    typeof params.waybillPrice === 'number' &&
+    Number.isFinite(params.waybillPrice) &&
+    params.waybillPrice > 0
+  ) {
+    lines.push(`Waybill Price: ₦${Number(params.waybillPrice).toLocaleString('en-NG')}`);
+  }
+  if (
+    typeof params.storekeepingPrice === 'number' &&
+    Number.isFinite(params.storekeepingPrice) &&
+    params.storekeepingPrice > 0
+  ) {
+    lines.push(`Store-Keeping Price: ₦${Number(params.storekeepingPrice).toLocaleString('en-NG')}`);
+  }
+  return lines.join('\n');
 }
 
 export function formatConsignmentPricesForSms(params: {
@@ -140,25 +181,24 @@ export function formatConsignmentPricesForSms(params: {
     if (typeof price === 'number' && !isNaN(price) && price > 0) {
       return `NGN ${Number(price).toLocaleString('en-NG')}`;
     }
-    if (typeof price === 'number' && price === 0 && status === 'not_paid') {
-      return 'NGN 0';
-    }
     if (status === 'paid') {
       return 'Paid';
     }
-    return 'Not set';
+    return '';
   };
 
   const hasWaybillNumeric =
-    typeof params.waybillPrice === 'number' && !isNaN(params.waybillPrice) && params.waybillPrice >= 0;
+    typeof params.waybillPrice === 'number' && !isNaN(params.waybillPrice) && params.waybillPrice > 0;
   const hasStoreNumeric =
     typeof params.storekeepingPrice === 'number' &&
     !isNaN(params.storekeepingPrice) &&
-    params.storekeepingPrice >= 0;
+    params.storekeepingPrice > 0;
 
-  let totalAmount = 'Not set';
+  let totalAmount = '';
   if (hasWaybillNumeric || hasStoreNumeric) {
-    const sum = (hasWaybillNumeric ? Number(params.waybillPrice) : 0) + (hasStoreNumeric ? Number(params.storekeepingPrice) : 0);
+    const sum =
+      (hasWaybillNumeric ? Number(params.waybillPrice) : 0) +
+      (hasStoreNumeric ? Number(params.storekeepingPrice) : 0);
     totalAmount = `NGN ${sum.toLocaleString('en-NG')}`;
   } else if (params.waybillPaymentStatus === 'paid' || params.storekeepingPaymentStatus === 'paid') {
     totalAmount = 'Paid';
@@ -182,21 +222,25 @@ export function renderSmsTemplate(templateBody: string, context: SmsTemplateCont
     destination: (context.destination || '').trim() || 'Destination Station',
     branch_address: (context.branch_address || '').trim() || 'Station Office',
     branch_phone: (context.branch_phone || '').trim() || 'Station Desk',
-    transportation_price: (context.transportation_price || '').trim() || 'Not set',
-    storekeeping_price: (context.storekeeping_price || '').trim() || 'Not set',
-    total_amount: (context.total_amount || '').trim() || 'Not set',
+    conditional_price_info: (context.conditional_price_info || '').trim(),
+    transportation_price: (context.transportation_price || '').trim(),
+    storekeeping_price: (context.storekeeping_price || '').trim(),
+    total_amount: (context.total_amount || '').trim(),
   };
 
   let rendered = String(templateBody || '').replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/g, (_full, key: string) => {
     return Object.prototype.hasOwnProperty.call(safeContext, key) ? safeContext[key] : '';
   });
 
+  // Collapse excess blank lines created when {{conditional_price_info}} is empty while keeping clean paragraph spacing
+  rendered = rendered.replace(/\n(?:[ \t]*\n){2,}/g, '\n\n');
+
   if (!cleanCustomer) {
-    // Normalize greetings cleanly when receiver name is absent (never "Hello ,")
+    // Normalize greetings cleanly when receiver name is absent (never "Hello ,") while preserving paragraph newlines
     rendered = rendered
-      .replace(/\b(Hello|Hi)\s+,/gi, '$1,')
-      .replace(/\bDear\s+,/gi, 'Dear Customer,')
-      .replace(/\s+,/g, ',')
+      .replace(/\b(Hello|Hi)[ \t]+,/gi, '$1,')
+      .replace(/\bDear[ \t]+,/gi, 'Dear Customer,')
+      .replace(/[ \t]+,/g, ',')
       .replace(/[ \t]{2,}/g, ' ')
       .trim();
   } else {

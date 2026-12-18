@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useSync } from '../context/SyncContext';
-import { Consignment, SimpleDailyAccountingSummary } from '../types';
+import { Consignment } from '../types';
 import {
   Package,
   Layers,
@@ -18,9 +18,6 @@ import {
   Plus,
   Building2,
   TrendingUp,
-  Banknote,
-  PackageCheck,
-  Warehouse,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
 
@@ -75,7 +72,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const { user, company } = useAuth();
   const { consignments, branches, refreshData, deleteConsignment } = useSync();
   const [stats, setStats] = useState<any>(null);
-  const [todayAccounting, setTodayAccounting] = useState<SimpleDailyAccountingSummary | null>(null);
   const [loadingStats, setLoadingStats] = useState(false);
 
   // Drilldown Modal State
@@ -101,28 +97,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         setLoadingStats(true);
         const branchParam =
           selectedBranchId && selectedBranchId !== 'all' ? `?branchId=${selectedBranchId}` : '';
-        const todayDate = new Date().toISOString().split('T')[0];
-        const summaryParams = new URLSearchParams({ date: todayDate });
-        if (selectedBranchId) summaryParams.set('branchId', selectedBranchId);
 
-        const headers = {
-          'x-user-id': user.id,
-          'x-company-id': user.companyId,
-        };
-
-        const [statsRes, summaryRes] = await Promise.all([
-          fetch(`/api/statistics${branchParam}`, { headers }),
-          fetch(`/api/reports/daily-summary?${summaryParams.toString()}`, { headers }),
-        ]);
+        const statsRes = await fetch(`/api/statistics${branchParam}`, {
+          headers: {
+            'x-user-id': user.id,
+            'x-company-id': user.companyId,
+          },
+        });
         if (statsRes.ok) {
           const data = await statsRes.json();
           setStats(data.statistics);
-        }
-        if (summaryRes.ok) {
-          const summaryData = await summaryRes.json();
-          if (summaryData.accounting) {
-            setTodayAccounting(summaryData.accounting);
-          }
         }
       } catch (err) {
         console.warn('Could not fetch remote statistics, falling back to local computation:', err);
@@ -735,69 +719,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </button>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Today's Simple Daily Accounting (Strictly 3 Figures) */}
-      <section aria-label="Today's Simple Daily Accounting" className="bg-white border border-[#DCE6FA] rounded-3xl p-5 shadow-xs space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm sm:text-base font-bold text-[#101C36]">Today&apos;s Simple Daily Accounting</h2>
-            <p className="text-xs text-slate-500">
-              Collected units, paid charges (waybill &amp; storekeeping), and remaining stock for {todayAccounting?.date || todayStr}.
-            </p>
-          </div>
-          {user?.permissions?.canViewReports && (
-            <button
-              type="button"
-              onClick={() => onNavigateToTab('reports')}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2457D6] hover:text-[#101C36] hover:underline cursor-pointer"
-            >
-              <span>Open Date Accounting</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          <div className="p-4 rounded-2xl bg-[#EEF4FF] border border-[#C5D6F5]">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#2457D6]">1. Goods Collected</span>
-              <PackageCheck className="w-4 h-4 text-[#2457D6]" />
-            </div>
-            <p className="text-2xl font-bold text-[#101C36] tabular-nums mt-1.5">
-              {(todayAccounting?.goodsCollected ?? 0).toLocaleString()}
-            </p>
-            <p className="text-[11px] text-slate-600 mt-1">
-              {todayAccounting?.collectionEventsCount ?? 0} pickup release(s) today
-            </p>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">2. Money Paid</span>
-              <Banknote className="w-4 h-4 text-emerald-700" />
-            </div>
-            <p className="text-2xl font-bold text-emerald-800 tabular-nums mt-1.5">
-              ₦{(todayAccounting?.totalMoneyPaidNgn ?? 0).toLocaleString()}
-            </p>
-            <p className="text-[11px] text-slate-700 tabular-nums mt-1">
-              Waybill ₦{(todayAccounting?.waybillPaidNgn ?? 0).toLocaleString()} · Storekeeping ₦{(todayAccounting?.storekeepingPaidNgn ?? 0).toLocaleString()}
-            </p>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-[#101C36] text-white">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#FF922E]">3. Goods Remaining in Store</span>
-              <Warehouse className="w-4 h-4 text-[#FF922E]" />
-            </div>
-            <p className="text-2xl font-bold text-white tabular-nums mt-1.5">
-              {(todayAccounting?.goodsRemainingInStore ?? displayStats.totalParcelsInStorage ?? 0).toLocaleString()}
-            </p>
-            <p className="text-[11px] text-slate-300 mt-1">
-              Active stock across {todayAccounting?.activeStoreConsignmentsCount ?? statRecords.goods_in_storage.length} consignment(s)
-            </p>
           </div>
         </div>
       </section>

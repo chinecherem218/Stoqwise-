@@ -3,7 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { eq, and, ne, desc, asc, or, ilike, inArray, sql } from 'drizzle-orm';
 import { db } from '../src/db/index.ts';
-import { smsEngine } from './smsEngine.ts';
+import { smsGateAppEngine } from './smsGateAppEngine.ts';
 import {
   companies,
   users,
@@ -59,10 +59,13 @@ import {
   UserRole,
   UserPermissions,
   PolicyAcceptanceRecord,
-  SimpleDailyAccountingSummary,
   CURRENT_POLICY_VERSIONS,
 } from '../src/types.ts';
 import { generateConsignmentCode, isValidVehicleNumber, generateCompanyCode } from './codeGenerator.ts';
+import {
+  isPlaceholderAddress,
+  isValidPhoneNumberInput,
+} from '../src/utils/collectionAddressUtils.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const LEGACY_DB_FILE = path.join(DATA_DIR, 'stoqwise_db.json');
@@ -853,6 +856,7 @@ function mapBranch(r: typeof branches.$inferSelect): Branch {
     address: r.address,
     state: r.state,
     phone: r.phone,
+    isHeadquarters: !!r.isHeadquarters,
     status: (r.status as 'active' | 'inactive') || 'active',
     createdAt: r.createdAt,
   };
@@ -1106,6 +1110,12 @@ export const stoqwiseDb = {
         throw new ValidationError('Username must be 3-30 characters and contain only letters, numbers, dots, or underscores.');
       }
       const cleanName = params.companyName.trim();
+      const cleanAddress = (params.companyAddress || '').trim();
+      if (isPlaceholderAddress(cleanAddress)) {
+        throw new ValidationError(
+          'A complete Headquarters Address is required (street, area, and city) and cannot be blank or a generic placeholder.'
+        );
+      }
       const requestedCustom = (params.customCompanyCode || '').trim().toUpperCase().replace(/\s+/g, '-');
       const requestedSuggested = (params.suggestedCode || '').trim().toUpperCase().replace(/\s+/g, '-');
       const cleanRefCode = (params.referralCode || '').trim().toUpperCase();
@@ -1192,7 +1202,7 @@ export const stoqwiseDb = {
             profile: params.companyProfile || 'Transport & Parcel Logistics Services',
             contactEmail: cleanEmail,
             contactPhone: params.contactPhone?.trim() || '',
-            address: params.companyAddress?.trim() || 'Central Terminal',
+            address: cleanAddress,
             state: params.companyState || 'Lagos',
             cacNumber: null,
             subscriptionStatus: 'trial',
@@ -1215,9 +1225,10 @@ export const stoqwiseDb = {
             companyId,
             name: `${cleanName} Main Hub`,
             code: 'MAIN-01',
-            address: params.companyAddress?.trim() || 'Main Station',
+            address: cleanAddress,
             state: params.companyState || 'Lagos',
             phone: params.contactPhone?.trim() || '',
+            isHeadquarters: true,
             status: 'active',
             createdAt: now,
           })
@@ -1385,12 +1396,26 @@ export const stoqwiseDb = {
     try {
       await ensureLegacyDataMigrated();
       const setPayload: any = {};
-      if (updates.name !== undefined) setPayload.name = updates.name;
+      if (updates.name !== undefined) {
+        const cleanName = String(updates.name).trim();
+        if (!cleanName) {
+          throw new ValidationError('Company name cannot be empty.');
+        }
+        setPayload.name = cleanName;
+      }
       if (updates.profile !== undefined) setPayload.profile = updates.profile;
       if (updates.contactEmail !== undefined) setPayload.contactEmail = updates.contactEmail;
-      if (updates.contactPhone !== undefined) setPayload.contactPhone = updates.contactPhone;
-      if (updates.address !== undefined) setPayload.address = updates.address;
-      if (updates.state !== undefined) setPayload.state = updates.state;
+      if (updates.contactPhone !== undefined) setPayload.contactPhone = String(updates.contactPhone).trim();
+      if (updates.address !== undefined) {
+        const cleanAddress = String(updates.address).trim();
+        if (isPlaceholderAddress(cleanAddress)) {
+          throw new ValidationError(
+            'A complete Headquarters Address is required and cannot be blank or a generic placeholder.'
+          );
+        }
+        setPayload.address = cleanAddress;
+      }
+      if (updates.state !== undefined) setPayload.state = String(updates.state).trim() || 'Lagos';
       if (updates.cacNumber !== undefined) setPayload.cacNumber = updates.cacNumber;
 
       if (Object.keys(setPayload).length === 0) {
@@ -1404,6 +1429,7 @@ export const stoqwiseDb = {
         .returning();
       return updated ? mapCompany(updated) : undefined;
     } catch (err) {
+      if (err instanceof ValidationError) throw err;
       wrapDbError('updateCompany', err);
     }
   },
@@ -1677,22 +1703,45 @@ export const stoqwiseDb = {
   async createBranch(branch: Branch): Promise<Branch> {
     try {
       await ensureLegacyDataMigrated();
+      const cleanName = (branch.name || '').trim();
+      const cleanCode = (branch.code || '').trim().toUpperCase();
+      const cleanAddress = (branch.address || '').trim();
+      const cleanState = (branch.state || '').trim();
+      const cleanPhone = (branch.phone || '').trim();
+
+      if (!cleanName || !cleanCode) {
+        throw new ValidationError('Branch Name and Branch Code are required.');
+      }
+      if (isPlaceholderAddress(cleanAddress)) {
+        throw new ValidationError(
+          'Full Branch Address is required (street, area, and city) and cannot be blank or a generic placeholder.'
+        );
+      }
+      if (!cleanState) {
+        throw new ValidationError('Branch State is required.');
+      }
+      if (!isValidPhoneNumberInput(cleanPhone)) {
+        throw new ValidationError('A valid Branch Contact Phone number is required.');
+      }
+
       const [saved] = await db
         .insert(branches)
         .values({
           id: branch.id,
           companyId: branch.companyId,
-          name: branch.name,
-          code: branch.code.trim().toUpperCase(),
-          address: branch.address || '',
-          state: branch.state || 'Lagos',
-          phone: branch.phone || '',
+          name: cleanName,
+          code: cleanCode,
+          address: cleanAddress,
+          state: cleanState,
+          phone: cleanPhone,
+          isHeadquarters: !!branch.isHeadquarters,
           status: branch.status || 'active',
           createdAt: branch.createdAt || new Date().toISOString(),
         })
         .returning();
       return mapBranch(saved);
     } catch (err) {
+      if (err instanceof ValidationError) throw err;
       wrapDbError('createBranch', err);
     }
   },
@@ -1700,21 +1749,51 @@ export const stoqwiseDb = {
   async updateBranch(branchId: string, updates: Partial<Branch>, companyId?: string): Promise<Branch | undefined> {
     try {
       await ensureLegacyDataMigrated();
-      const setPayload: any = {};
-      if (updates.name !== undefined) setPayload.name = updates.name;
-      if (updates.code !== undefined) setPayload.code = updates.code.trim().toUpperCase();
-      if (updates.address !== undefined) setPayload.address = updates.address;
-      if (updates.state !== undefined) setPayload.state = updates.state;
-      if (updates.phone !== undefined) setPayload.phone = updates.phone;
-      if (updates.status !== undefined) setPayload.status = updates.status;
-
       const condition = companyId
         ? and(eq(branches.id, branchId), eq(branches.companyId, companyId))
         : eq(branches.id, branchId);
 
+      const [existing] = await db.select().from(branches).where(condition).limit(1);
+      if (!existing) return undefined;
+
+      const nextName = updates.name !== undefined ? updates.name.trim() : existing.name;
+      const nextCode = updates.code !== undefined ? updates.code.trim().toUpperCase() : existing.code;
+      const nextAddress = updates.address !== undefined ? updates.address.trim() : existing.address;
+      const nextState = updates.state !== undefined ? updates.state.trim() : existing.state;
+      const nextPhone = updates.phone !== undefined ? updates.phone.trim() : existing.phone;
+
+      if (!nextName || !nextCode) {
+        throw new ValidationError('Branch Name and Branch Code are required.');
+      }
+      if (updates.address !== undefined && isPlaceholderAddress(nextAddress)) {
+        throw new ValidationError(
+          'Full Branch Address is required (street, area, and city) and cannot be blank or a generic placeholder.'
+        );
+      }
+      if (!nextState) {
+        throw new ValidationError('Branch State is required.');
+      }
+      if (updates.phone !== undefined && !isValidPhoneNumberInput(nextPhone)) {
+        throw new ValidationError('A valid Branch Contact Phone number is required.');
+      }
+
+      const setPayload: any = {};
+      if (updates.name !== undefined) setPayload.name = nextName;
+      if (updates.code !== undefined) setPayload.code = nextCode;
+      if (updates.address !== undefined) setPayload.address = nextAddress;
+      if (updates.state !== undefined) setPayload.state = nextState;
+      if (updates.phone !== undefined) setPayload.phone = nextPhone;
+      if (updates.isHeadquarters !== undefined) setPayload.isHeadquarters = !!updates.isHeadquarters;
+      if (updates.status !== undefined) setPayload.status = updates.status;
+
+      if (Object.keys(setPayload).length === 0) {
+        return mapBranch(existing);
+      }
+
       const [updated] = await db.update(branches).set(setPayload).where(condition).returning();
       return updated ? mapBranch(updated) : undefined;
     } catch (err) {
+      if (err instanceof ValidationError) throw err;
       wrapDbError('updateBranch', err);
     }
   },
@@ -2658,21 +2737,8 @@ export const stoqwiseDb = {
       }
 
       const mappedConsignment = mapConsignment(savedConsignment);
-      void Promise.allSettled([
-        insertAuditPromise(code),
-        smsEngine.handleParcelLifecycleEvent({
-          companyId: data.companyId,
-          consignment: mappedConsignment,
-          eventType: 'registration',
-          idempotencyKey: `registration:${mappedConsignment.id}`,
-          overrideBranchId: resolvedBranchId,
-        }),
-      ]).then((settled) => {
-        for (const outcome of settled) {
-          if (outcome.status === 'rejected') {
-            console.error('Background consignment post-registration task failed:', outcome.reason);
-          }
-        }
+      void insertAuditPromise(code).catch((err) => {
+        console.error('Background consignment post-registration audit failed:', err);
       });
 
       return {
@@ -2990,17 +3056,6 @@ export const stoqwiseDb = {
         };
       });
 
-      if (txResult.success && txResult.consignment && txResult.collection) {
-        await smsEngine.handleParcelLifecycleEvent({
-          companyId: params.companyId,
-          consignment: txResult.consignment,
-          eventType: 'collection',
-          idempotencyKey: `collection:${txResult.collection.id}`,
-          overrideBranchId: params.branchId,
-          collectionQuantity: params.quantity,
-        });
-      }
-
       return txResult;
     } catch (err) {
       wrapDbError('recordCollection', err);
@@ -3297,103 +3352,6 @@ export const stoqwiseDb = {
     }
   },
 
-  async getSimpleDailyAccounting(
-    companyId: string,
-    options?: { date?: string; branchId?: string }
-  ): Promise<SimpleDailyAccountingSummary> {
-    try {
-      await ensureLegacyDataMigrated();
-      const targetDate =
-        options?.date && /^\d{4}-\d{2}-\d{2}$/.test(options.date.trim())
-          ? options.date.trim()
-          : new Date().toISOString().split('T')[0];
-      const targetBranch = options?.branchId && options.branchId !== 'all' ? options.branchId : 'all';
-
-      const [allCompanyConsignments, allCompanyCollections] = await Promise.all([
-        this.getConsignments(companyId),
-        this.getCollections(companyId),
-      ]);
-
-      const scopedConsignments =
-        targetBranch !== 'all'
-          ? allCompanyConsignments.filter((c) => c.branchId === targetBranch)
-          : allCompanyConsignments;
-
-      const consignmentBranchById = new Map(allCompanyConsignments.map((c) => [c.id, c.branchId]));
-      const scopedCollections =
-        targetBranch !== 'all'
-          ? allCompanyCollections.filter(
-              (col) => (col.branchId || consignmentBranchById.get(col.consignmentId)) === targetBranch
-            )
-          : allCompanyCollections;
-
-      // 1. Goods Collected on targetDate (supports partial collections via quantityCollected)
-      const collectionsOnDate = scopedCollections.filter((col) => (col.timestamp || '').startsWith(targetDate));
-      const goodsCollected = collectionsOnDate.reduce((sum, col) => sum + Math.max(0, Number(col.quantityCollected) || 0), 0);
-
-      // 2. Money Paid on targetDate (Waybill vs Storekeeping; NEVER count 'not_paid')
-      const consignmentsPaidViaCollectionWb = new Set(
-        allCompanyCollections
-          .filter((col) => Number(col.waybillAmountPaid || 0) > 0)
-          .map((col) => col.consignmentId)
-      );
-      const consignmentsPaidViaCollectionSk = new Set(
-        allCompanyCollections
-          .filter((col) => Number(col.storekeepingAmountPaid || 0) > 0)
-          .map((col) => col.consignmentId)
-      );
-
-      let waybillPaidNgn = 0;
-      let storekeepingPaidNgn = 0;
-
-      for (const col of scopedCollections) {
-        const payDate = col.paymentRecordedAt || col.timestamp || '';
-        if (!payDate.startsWith(targetDate)) continue;
-        if (Number(col.waybillAmountPaid || 0) > 0) {
-          waybillPaidNgn += Number(col.waybillAmountPaid);
-        }
-        if (Number(col.storekeepingAmountPaid || 0) > 0) {
-          storekeepingPaidNgn += Number(col.storekeepingAmountPaid);
-        }
-      }
-
-      for (const c of scopedConsignments) {
-        if (c.waybillPaymentStatus === 'paid' && !consignmentsPaidViaCollectionWb.has(c.id)) {
-          const paidDate = c.waybillPaidAt || c.createdAt || c.receivedAt || '';
-          if (paidDate.startsWith(targetDate) && Number(c.waybillPrice || 0) > 0) {
-            waybillPaidNgn += Number(c.waybillPrice);
-          }
-        }
-        if (c.storekeepingPaymentStatus === 'paid' && !consignmentsPaidViaCollectionSk.has(c.id)) {
-          const paidDate = c.storekeepingPaidAt || c.createdAt || c.receivedAt || '';
-          if (paidDate.startsWith(targetDate) && Number(c.storekeepingPrice || 0) > 0) {
-            storekeepingPaidNgn += Number(c.storekeepingPrice);
-          }
-        }
-      }
-
-      // 3. Goods Remaining in Store (arrived / physically stored with remainingCount > 0)
-      const inStoreRows = scopedConsignments.filter(
-        (c) => c.remainingCount > 0 && c.status !== 'customer_registered' && c.status !== 'dispatched'
-      );
-      const goodsRemainingInStore = inStoreRows.reduce((sum, c) => sum + c.remainingCount, 0);
-
-      return {
-        date: targetDate,
-        branchId: targetBranch,
-        goodsCollected,
-        collectionEventsCount: collectionsOnDate.length,
-        waybillPaidNgn,
-        storekeepingPaidNgn,
-        totalMoneyPaidNgn: waybillPaidNgn + storekeepingPaidNgn,
-        goodsRemainingInStore,
-        activeStoreConsignmentsCount: inStoreRows.length,
-      };
-    } catch (err) {
-      wrapDbError('getSimpleDailyAccounting', err);
-    }
-  },
-
   // Audit Logs
   async createAuditLog(log: Omit<AuditLog, 'id' | 'timestamp'>): Promise<AuditLog> {
     try {
@@ -3678,14 +3636,6 @@ export const stoqwiseDb = {
         details: `Dispatched from branch ${payload.originBranchId} to branch ${payload.destinationBranchId}`,
       });
 
-      await smsEngine.handleParcelLifecycleEvent({
-        companyId,
-        consignment: updated,
-        eventType: 'dispatch',
-        idempotencyKey: `dispatch:${updated.id}`,
-        overrideBranchId: payload.originBranchId,
-      });
-
       return { success: true, consignment: updated };
     } catch (err) {
       wrapDbError('verifyAndDispatch', err);
@@ -3742,11 +3692,9 @@ export const stoqwiseDb = {
         details: `Confirmed arrival at destination branch ${payload.destinationBranchId} by ${userName}`,
       });
 
-      await smsEngine.handleParcelLifecycleEvent({
+      await smsGateAppEngine.handleParcelArrival({
         companyId,
         consignment: updated,
-        eventType: 'arrival',
-        idempotencyKey: `arrival:${updated.id}`,
         overrideBranchId: payload.destinationBranchId,
       });
 
@@ -3890,24 +3838,6 @@ export const stoqwiseDb = {
         newValue: `Waybill ${updated.code} processed by storekeeper: action=${payload.action}, status=${updated.status}`,
         details: `Quantity: ${updated.parcelCount}, Driver: ${updated.driverName}, Vehicle: ${updated.vehicleNumber}`,
       });
-
-      if (payload.action === 'store') {
-        await smsEngine.handleParcelLifecycleEvent({
-          companyId,
-          consignment: updated,
-          eventType: 'registration',
-          idempotencyKey: `registration:${updated.id}`,
-          overrideBranchId: payload.branchId || payload.originBranchId,
-        });
-      } else if (payload.action === 'dispatch') {
-        await smsEngine.handleParcelLifecycleEvent({
-          companyId,
-          consignment: updated,
-          eventType: 'dispatch',
-          idempotencyKey: `dispatch:${updated.id}`,
-          overrideBranchId: payload.originBranchId || payload.branchId,
-        });
-      }
 
       return { success: true, consignment: updated };
     } catch (err) {

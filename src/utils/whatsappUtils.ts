@@ -1,7 +1,10 @@
+import { formatCollectionArrivalMessage } from './collectionAddressUtils.ts';
+
 export interface ArrivalWhatsAppMessageInput {
   companyName: string;
   waybillCode: string;
   receiverName?: string | null;
+  collectionAddress?: string | null;
 }
 
 export interface FormattedWhatsAppPhone {
@@ -60,22 +63,15 @@ export function buildConsignmentArrivalWhatsAppMessage({
   companyName,
   waybillCode,
   receiverName,
+  collectionAddress,
 }: ArrivalWhatsAppMessageInput): string {
   const cleanReceiver = normalizeReceiverNameForWhatsApp(receiverName);
-  const cleanCompany = (companyName || '').trim() || 'our transport office';
-  const cleanWaybill = (waybillCode || '').trim();
-
-  const greeting = cleanReceiver ? `Hello ${cleanReceiver},` : 'Hello,';
-
-  return `${greeting}
-
-Your parcel has arrived at ${cleanCompany}.
-
-Your waybill number is ${cleanWaybill}.
-
-Please present this code when collecting your parcel.
-
-Thank you for choosing us.`;
+  return formatCollectionArrivalMessage({
+    companyName: (companyName || '').trim() || 'our transport office',
+    waybillNumber: waybillCode,
+    receiverName: cleanReceiver,
+    collectionAddress: (collectionAddress || '').trim(),
+  });
 }
 
 export function formatPhoneForWhatsApp(rawPhone?: string | null): FormattedWhatsAppPhone {

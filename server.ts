@@ -4,7 +4,6 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   stoqwiseDb,
   hashPassword,
@@ -16,9 +15,29 @@ import {
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import { isValidConsignmentCode } from './server/codeGenerator.ts';
 import { smsEngine } from './server/smsEngine.ts';
+import { automateEngine } from './server/automateEngine.ts';
+import { smsGateAppEngine } from './server/smsGateAppEngine.ts';
 import { gatewayEngine } from './server/gatewayEngine.ts';
 import { registerGatewayRoutes } from './server/gatewayRoutes.ts';
 import { User, UserRole, UserPermissions, Branch, Company, CompanySubscriptionInfo, SmsEventType, SmsSenderApprovalStatus, CURRENT_POLICY_VERSIONS } from './src/types.ts';
+import {
+  isHeadquartersBranch,
+  isPlaceholderAddress,
+  isValidPhoneNumberInput,
+} from './src/utils/collectionAddressUtils.ts';
+import {
+  extractWaybillFromBuffer,
+  MAX_SERVER_WAYBILL_BYTES,
+  prewarmIntakeOcr,
+} from './server/waybillIntakeService.ts';
+import type {
+  ImageQualityFlag,
+  WaybillCompanyContext,
+} from './src/utils/waybillIntakeEngine.ts';
+import {
+  resolveLatestMainStoqwiseApkRelease,
+  streamGithubAssetById,
+} from './server/githubReleaseService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,17 +51,24 @@ const app = express();
 // Preserve exact rawBody buffer for HMAC-SHA256 webhook signature verification
 app.use(
   express.json({
-    limit: '30mb',
+    limit: '40mb',
     verify: (req: any, _res, buf) => {
       req.rawBody = buf;
     },
   })
 );
-app.use(express.urlencoded({ extended: true, limit: '30mb' }));
+app.use(express.urlencoded({ extended: true, limit: '40mb' }));
 
 function handleRouteError(res: Response, err: unknown, fallbackMessage: string) {
   if (err instanceof ValidationError) {
     return res.status(err.statusCode).json({ error: err.message });
+  }
+  if (
+    typeof (err as any)?.statusCode === 'number' &&
+    (err as any).statusCode >= 400 &&
+    (err as any).statusCode < 500
+  ) {
+    return res.status((err as any).statusCode).json({ error: (err as any).message || fallbackMessage });
   }
   if (err instanceof ConflictError) {
     return res.status(409).json({ error: err.message });
@@ -63,9 +89,10 @@ function handleRouteError(res: Response, err: unknown, fallbackMessage: string) 
 // ==========================================
 
 app.get('/robots.txt', (req: Request, res: Response) => {
-  const host = req.get('host') || 'stoqwise.ai.studio';
+  const host = req.get('host') || 'stoqwise.com.ng';
   const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-  const sitemapUrl = host.includes('localhost') ? `${protocol}://${host}/sitemap.xml` : 'https://stoqwise.ai.studio/sitemap.xml';
+  const isLocal = host.includes('localhost') || host.includes('127.0.0.1');
+  const sitemapUrl = isLocal ? `${protocol}://${host}/sitemap.xml` : 'https://stoqwise.com.ng/sitemap.xml';
   const robots = `# STOQWISE Logistics & Transport Network Robots Configuration
 User-agent: *
 Allow: /
@@ -89,10 +116,11 @@ Sitemap: ${sitemapUrl}
 });
 
 app.get('/sitemap.xml', (req: Request, res: Response) => {
-  const host = req.get('host') || 'stoqwise.ai.studio';
+  const host = req.get('host') || 'stoqwise.com.ng';
   const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-  const baseUrl = host.includes('localhost') ? `${protocol}://${host}` : 'https://stoqwise.ai.studio';
-  const today = '2026-12-10';
+  const isLocal = host.includes('localhost') || host.includes('127.0.0.1');
+  const baseUrl = isLocal ? `${protocol}://${host}` : 'https://stoqwise.com.ng';
+  const today = '2026-12-18';
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -308,6 +336,12 @@ app.post('/api/auth/register-company', async (req: Request, res: Response) => {
 
     if (!companyName || !adminFullName || !adminEmail || !adminPassword) {
       return res.status(400).json({ error: 'All essential company and administrator fields are required.' });
+    }
+
+    if (isPlaceholderAddress(companyAddress)) {
+      return res.status(400).json({
+        error: 'Headquarters Address is required (street, area, and city) and cannot be blank or a placeholder.',
+      });
     }
 
     if (!firebaseIdToken) {
@@ -797,17 +831,29 @@ app.post('/api/branches', requireAuth, requireActiveSubscription, async (req: Re
     const user = (req as any).user as User;
     if (user.role !== 'admin') return res.status(403).json({ error: 'Administrator access required.' });
 
-    const { name, code, address, state, phone } = req.body;
+    const { name, code, address, state, phone, isHeadquarters } = req.body;
     if (!name || !code) return res.status(400).json({ error: 'Branch name and branch code are required.' });
+    if (isPlaceholderAddress(address)) {
+      return res.status(400).json({
+        error: 'Full Branch Address is required (street, area, and city) and cannot be blank or a generic placeholder.',
+      });
+    }
+    if (!state || !String(state).trim()) {
+      return res.status(400).json({ error: 'Branch state is required.' });
+    }
+    if (!isValidPhoneNumberInput(phone)) {
+      return res.status(400).json({ error: 'A valid Branch Contact Phone number is required.' });
+    }
 
     const branch = await stoqwiseDb.createBranch({
       id: `br_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       companyId: user.companyId,
       name: name.trim(),
       code: code.trim().toUpperCase(),
-      address: address || '',
-      state: state || 'Lagos',
-      phone: phone || '',
+      address: address.trim(),
+      state: state.trim(),
+      phone: phone.trim(),
+      isHeadquarters: !!isHeadquarters,
       status: 'active',
       createdAt: new Date().toISOString(),
     });
@@ -836,13 +882,14 @@ app.put('/api/branches/:id', requireAuth, requireActiveSubscription, async (req:
       return res.status(403).json({ error: 'Business owner / administrator access required to edit branch.' });
     }
 
-    const { name, code, address, state, phone, status } = req.body;
+    const { name, code, address, state, phone, status, isHeadquarters } = req.body;
     const updates: Partial<Branch> = {};
     if (name !== undefined) updates.name = name.trim();
     if (code !== undefined) updates.code = code.trim().toUpperCase();
     if (address !== undefined) updates.address = address.trim();
     if (state !== undefined) updates.state = state.trim();
     if (phone !== undefined) updates.phone = phone.trim();
+    if (isHeadquarters !== undefined) updates.isHeadquarters = !!isHeadquarters;
     if (status !== undefined) updates.status = status;
 
     const updated = await stoqwiseDb.updateBranch(req.params.id, updates, user.companyId);
@@ -1181,6 +1228,17 @@ app.post('/api/consignments', requireAuth, requireActiveSubscription, async (req
       return res.status(400).json({ error: result.error });
     }
 
+    if (result.consignment) {
+      void smsGateAppEngine
+        .handleParcelRegistration({
+          companyId: user.companyId,
+          consignment: result.consignment,
+        })
+        .catch((smsErr) => {
+          console.error('[STOQWISE Android SMS Gateway] Registration SMS dispatch error:', smsErr);
+        });
+    }
+
     return res.json({
       success: true,
       consignment: result.consignment,
@@ -1485,13 +1543,11 @@ app.get('/api/audit-logs', requireAuth, async (req: Request, res: Response) => {
 app.get('/api/reports/daily-summary', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
-    const dateParam = req.query.date ? String(req.query.date) : undefined;
     const requestedBranch = req.query.branchId ? String(req.query.branchId) : 'all';
     const effectiveBranch = !user.permissions.canAccessAllBranches && user.branchId ? user.branchId : requestedBranch;
 
-    const [stats, accounting, allConsignments] = await Promise.all([
+    const [stats, allConsignments] = await Promise.all([
       stoqwiseDb.getOperationalStatistics(user.companyId, effectiveBranch === 'all' ? undefined : effectiveBranch),
-      stoqwiseDb.getSimpleDailyAccounting(user.companyId, { date: dateParam, branchId: effectiveBranch }),
       stoqwiseDb.getConsignments(user.companyId, {
         branchId: effectiveBranch === 'all' ? undefined : effectiveBranch,
       }),
@@ -1507,9 +1563,8 @@ app.get('/api/reports/daily-summary', requireAuth, async (req: Request, res: Res
     }
 
     return res.json({
-      date: accounting.date,
+      date: new Date().toISOString().split('T')[0],
       stats,
-      accounting,
       discrepanciesNote,
       consignments: allConsignments.slice(0, 50),
     });
@@ -1572,302 +1627,125 @@ async function runIdempotentConsignmentCreate(
   return promise;
 }
 
-const geminiClientCache = new Map<string, GoogleGenAI>();
+// ==========================================
+// WAYBILL GALLERY SCANNER (AI + OCR INTAKE)
+// ==========================================
 
-function createGeminiClient(apiKey: string): GoogleGenAI {
-  const existing = geminiClientCache.get(apiKey);
-  if (existing) return existing;
-  const client = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-  if (geminiClientCache.size >= 8) {
-    const firstKey = geminiClientCache.keys().next().value;
-    if (firstKey) geminiClientCache.delete(firstKey);
+const WAYBILL_CONTEXT_TTL_MS = 5 * 60 * 1000;
+const WAYBILL_CONTEXT_MAX_ENTRIES = 500;
+const waybillCompanyContextCache = new Map<string, { expiresAt: number; ctx: WaybillCompanyContext }>();
+
+async function getWaybillCompanyContext(company: Company): Promise<WaybillCompanyContext> {
+  const now = Date.now();
+  const cached = waybillCompanyContextCache.get(company.id);
+  if (cached && cached.expiresAt > now) {
+    return cached.ctx;
   }
-  geminiClientCache.set(apiKey, client);
-  return client;
-}
 
-const configuredGeminiKey = (process.env.GEMINI_API_KEY || '').trim();
-if (configuredGeminiKey) {
-  createGeminiClient(configuredGeminiKey);
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-    promise.then(
-      (val) => {
-        clearTimeout(timer);
-        resolve(val);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      }
-    );
-  });
-}
-
-function extractImageInlinePart(rawInput: string, fallbackMime = 'image/jpeg'): { mimeType: string; data: string } | null {
-  const raw = String(rawInput || '').trim();
-  if (!raw) return null;
-  let mimeType = String(fallbackMime || 'image/jpeg').trim();
-  let base64Data = raw;
-  const dataUrlMatch = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (dataUrlMatch) {
-    mimeType = dataUrlMatch[1];
-    base64Data = dataUrlMatch[2];
-  }
-  if (!['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(mimeType)) {
-    return null;
-  }
-  return { mimeType, data: base64Data };
-}
-
-function classifyGeminiError(err: unknown, fallbackMessage: string): { status: number; error: string; retryable: boolean } {
-  const msg = err instanceof Error ? err.message : String(err || '');
-  if (/API_KEY_INVALID|PERMISSION_DENIED|403|401/i.test(msg)) {
-    return {
-      status: 502,
-      error: 'AI scanner authentication failed. Please verify GEMINI_API_KEY in Settings > Secrets.',
-      retryable: false,
-    };
-  }
-  if (/RESOURCE_EXHAUSTED|429/i.test(msg)) {
-    return {
-      status: 429,
-      error: 'AI waybill recognition is temporarily busy due to rate limits. Please retry in a moment or edit fields manually.',
-      retryable: false,
-    };
-  }
-  if (/timed out|timeout/i.test(msg)) {
-    return {
-      status: 504,
-      error: 'AI recognition took longer than expected. Please retry or edit fields manually.',
-      retryable: true,
-    };
-  }
-  return {
-    status: 500,
-    error: msg || fallbackMessage,
-    retryable: true,
-  };
-}
-
-function mapGeminiErrorResponse(res: Response, err: unknown, fallbackMessage: string) {
-  const info = classifyGeminiError(err, fallbackMessage);
-  if (info.status === 502 || info.status === 429 || info.status === 504) {
-    return res.status(info.status).json({ error: info.error });
-  }
-  return handleRouteError(res, err, fallbackMessage);
-}
-
-const waybillScanServerCache = new Map<string, { expiresAt: number; payload: any }>();
-const WAYBILL_SCAN_CACHE_TTL_MS = 10 * 60 * 1000;
-
-app.post('/api/ai/scan-waybill', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  let branches: Branch[] = [];
   try {
-    const user = (req as any).user as User;
-    const company: Company | undefined = (req as any).company ?? (await stoqwiseDb.getCompany(user.companyId));
-    if (!company) {
-      return res.status(404).json({ error: 'Company account not found.' });
-    }
-    if (company.aiScannerEnabled === false) {
-      return res.status(403).json({
-        error: 'AI Waybill Scanner is currently disabled for your company. Contact STOQWISE support to enable it.',
-      });
-    }
+    branches = await stoqwiseDb.getBranches(company.id);
+  } catch {
+    branches = [];
+  }
 
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey) {
-      return res.status(503).json({
-        error: 'AI Waybill Scanner is not configured on this server (missing GEMINI_API_KEY). Please enter waybill details manually.',
-      });
-    }
+  const phoneSet = new Set<string>();
+  const addPhone = (raw?: string | null) => {
+    const trimmed = String(raw || '').trim();
+    if (trimmed) phoneSet.add(trimmed);
+  };
+  addPhone(company.contactPhone);
+  for (const branch of branches) addPhone(branch.phone);
 
-    const ocrText = typeof req.body?.ocrText === 'string' ? req.body.ocrText.trim().slice(0, 4000) : '';
-    const rawImage = String(req.body?.imageDataUrl || req.body?.imageBase64 || '').trim();
-    if (!rawImage && ocrText.length < 10) {
-      return res.status(400).json({ error: 'Waybill photograph or OCR text is required for scanning.' });
-    }
+  const citySet = new Set<string>();
+  const addCity = (raw?: string | null) => {
+    const trimmed = String(raw || '').trim();
+    if (trimmed && citySet.size < 30) citySet.add(trimmed);
+  };
+  addCity(company.state);
+  for (const branch of branches) {
+    addCity(branch.state);
+    addCity(branch.name);
+  }
 
-    let imagePart: { mimeType: string; data: string } | null = null;
-    if (rawImage) {
-      imagePart = extractImageInlinePart(rawImage, req.body?.mimeType);
-      if (!imagePart && ocrText.length < 10) {
-        return res.status(400).json({ error: 'Unsupported image format. Please use JPEG, PNG, or WEBP.' });
-      }
-    }
+  const ctx: WaybillCompanyContext = {
+    companyName: company.name?.trim() || undefined,
+    companyPhones: Array.from(phoneSet),
+    branchCities: Array.from(citySet),
+  };
 
-    const cacheDigest = crypto
-      .createHash('sha256')
-      .update(user.companyId)
-      .update('|')
-      .update(ocrText)
-      .update('|')
-      .update(imagePart ? imagePart.data : '')
-      .digest('hex');
+  if (waybillCompanyContextCache.size >= WAYBILL_CONTEXT_MAX_ENTRIES) {
+    const oldestKey = waybillCompanyContextCache.keys().next().value;
+    if (oldestKey) waybillCompanyContextCache.delete(oldestKey);
+  }
+  waybillCompanyContextCache.set(company.id, { expiresAt: now + WAYBILL_CONTEXT_TTL_MS, ctx });
+  return ctx;
+}
 
-    const now = Date.now();
-    const cachedScan = waybillScanServerCache.get(cacheDigest);
-    if (cachedScan && cachedScan.expiresAt > now) {
-      return res.json(cachedScan.payload);
-    }
-    if (cachedScan) {
-      waybillScanServerCache.delete(cacheDigest);
-    }
+const VALID_WAYBILL_QUALITY_FLAGS = new Set<ImageQualityFlag>(['ok', 'dim', 'soft', 'low_contrast']);
 
-    const ai = createGeminiClient(apiKey);
-    const prompt = imagePart
-      ? `Extract ONLY explicitly written, readable Nigerian parcel waybill fields.
-Rules:
-1. Distinguish people's names (senderName, receiverName) from Nigerian towns/cities/states (fromCity, toCity).
-2. Never invent missing or unreadable fields: return "" for text and null for parcelCount.
-3. Put blurry or ambiguous field keys in "uncertainFields" and brief reason in "warnings".${ocrText ? `\nOn-device OCR hint:\n${ocrText}` : ''}`
-      : `Extract ONLY explicitly present Nigerian parcel waybill fields from this OCR text:
-${ocrText}
-Rules:
-1. Distinguish people's names (senderName, receiverName) from Nigerian towns/cities/states (fromCity, toCity).
-2. Never invent missing fields: return "" for text and null for parcelCount.
-3. Put ambiguous field keys in "uncertainFields" and brief reason in "warnings".`;
-
-    const responseSchema = {
-      type: Type.OBJECT,
-      properties: {
-        senderName: { type: Type.STRING, nullable: true },
-        senderPhone: { type: Type.STRING, nullable: true },
-        receiverName: { type: Type.STRING, nullable: true },
-        receiverPhone: { type: Type.STRING, nullable: true },
-        fromCity: { type: Type.STRING, nullable: true },
-        toCity: { type: Type.STRING, nullable: true },
-        parcelCount: { type: Type.INTEGER, nullable: true },
-        description: { type: Type.STRING, nullable: true },
-        uncertainFields: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
-        warnings: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
-        },
-      },
-      required: ['uncertainFields', 'warnings'],
-    };
-
-    const contentsParts = imagePart ? [{ inlineData: imagePart }, { text: prompt }] : [{ text: prompt }];
-
-    const callScanModel = (model: string, thinkingLevel: ThinkingLevel, timeoutMs: number) =>
-      withTimeout(
-        ai.models.generateContent({
-          model,
-          contents: {
-            parts: contentsParts,
-          },
-          config: {
-            thinkingConfig: { thinkingLevel },
-            responseMimeType: 'application/json',
-            responseSchema,
-            maxOutputTokens: 380,
-          },
-        }),
-        timeoutMs,
-        'Waybill scan timed out.'
-      );
-
-    let parsed: any = null;
+app.post(
+  '/api/waybill-intake/extract',
+  requireAuth,
+  requireActiveSubscription,
+  express.raw({
+    type: ['image/*', 'application/octet-stream'],
+    limit: MAX_SERVER_WAYBILL_BYTES,
+  }),
+  async (req: Request, res: Response) => {
     try {
-      const response = await callScanModel('gemini-3.5-flash-lite', ThinkingLevel.MINIMAL, 4800);
-      parsed = JSON.parse((response.text || '{}').trim());
-    } catch (primaryErr) {
-      const info = classifyGeminiError(primaryErr, 'Primary scan failed');
-      if (!info.retryable) {
-        throw primaryErr;
+      const user = (req as any).user as User;
+      const company: Company | undefined = (req as any).company ?? (await stoqwiseDb.getCompany(user.companyId));
+      if (!company) {
+        return res.status(404).json({ error: 'Company account not found.' });
       }
-      const fallbackRes = await callScanModel('gemini-4-hydrogen', ThinkingLevel.LOW, 6500);
-      try {
-        parsed = JSON.parse((fallbackRes.text || '{}').trim());
-      } catch {
-        return res.status(502).json({
-          error: 'Could not read structured waybill text from that photograph. Please try a clearer photo or enter fields manually.',
+      if (company.aiScannerEnabled === false) {
+        return res.status(403).json({
+          error: 'Waybill scanner is currently disabled for your company. Contact STOQWISE support to enable it.',
         });
       }
-    }
 
-    const cleanStr = (val: unknown) => (typeof val === 'string' ? val.trim() : '');
-    const extracted = {
-      senderName: cleanStr(parsed.senderName),
-      senderPhone: cleanStr(parsed.senderPhone),
-      receiverName: cleanStr(parsed.receiverName),
-      receiverPhone: cleanStr(parsed.receiverPhone),
-      fromCity: cleanStr(parsed.fromCity),
-      toCity: cleanStr(parsed.toCity),
-      parcelCount:
-        typeof parsed.parcelCount === 'number' && Number.isFinite(parsed.parcelCount) && parsed.parcelCount >= 1
-          ? Math.floor(parsed.parcelCount)
-          : null,
-      description: cleanStr(parsed.description),
-    };
+      const imageBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const headerMime = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'].split(';')[0].trim() : undefined;
+      const rawAccuracy = String(req.headers['x-waybill-accuracy'] || '').trim().toLowerCase();
+      const accuracyMode: 'balanced' | 'deep' = rawAccuracy === 'deep' ? 'deep' : 'balanced';
+      const rawQuality = String(req.headers['x-waybill-quality'] || '').trim().toLowerCase() as ImageQualityFlag;
+      const qualityFlag: ImageQualityFlag = VALID_WAYBILL_QUALITY_FLAGS.has(rawQuality) ? rawQuality : 'ok';
+      const isRotatedPass = String(req.headers['x-waybill-pass'] || '').trim().toLowerCase() === 'rotated';
+      const companyContext = await getWaybillCompanyContext(company);
 
-    const allowedKeys = new Set([
-      'senderName',
-      'senderPhone',
-      'receiverName',
-      'receiverPhone',
-      'fromCity',
-      'toCity',
-      'parcelCount',
-      'description',
-    ]);
-    const uncertainFields = Array.from(
-      new Set(
-        (Array.isArray(parsed.uncertainFields) ? parsed.uncertainFields : [])
-          .map((v: unknown) => String(v))
-          .filter((k: string) => allowedKeys.has(k))
-      )
-    );
-    const warnings = Array.isArray(parsed.warnings)
-      ? parsed.warnings.map((w: unknown) => String(w || '').trim()).filter(Boolean)
-      : [];
-
-    const responseBody = {
-      success: true,
-      extracted,
-      uncertainFields,
-      warnings,
-    };
-
-    if (waybillScanServerCache.size >= 100) {
-      const oldest = waybillScanServerCache.keys().next().value;
-      if (oldest) waybillScanServerCache.delete(oldest);
-    }
-    waybillScanServerCache.set(cacheDigest, {
-      expiresAt: Date.now() + WAYBILL_SCAN_CACHE_TTL_MS,
-      payload: responseBody,
-    });
-
-    void stoqwiseDb
-      .createAuditLog({
+      const result = await extractWaybillFromBuffer({
         companyId: user.companyId,
-        userId: user.id,
-        userName: user.fullName,
-        action: 'AI_WAYBILL_SCANNED',
-        entityType: 'CONSIGNMENT',
-        entityId: user.companyId,
-        details: `Scanned waybill (${imagePart ? 'image' : 'ocr_text'}, ${uncertainFields.length} uncertain field(s))`,
-      })
-      .catch(() => {});
+        imageBuffer,
+        headerMimeType: headerMime,
+        accuracyMode,
+        qualityFlag,
+        isRotatedPass,
+        companyContext,
+      });
 
-    return res.json(responseBody);
-  } catch (err) {
-    return mapGeminiErrorResponse(res, err, 'Failed to scan waybill photograph.');
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+
+      void stoqwiseDb
+        .createAuditLog({
+          companyId: user.companyId,
+          userId: user.id,
+          userName: user.fullName,
+          action: 'AI_WAYBILL_SCANNED',
+          entityType: 'CONSIGNMENT',
+          entityId: user.companyId,
+          details: `Waybill intake extracted (${result.payload.mode}, conf=${result.payload.confidence}, deep=${Boolean(result.payload.deepVerified)}, ocrAssisted=${Boolean(result.payload.ocrAssisted)}, fields=${result.payload.populatedCount}, cached=${result.payload.cached}, aiMs=${result.payload.aiMs ?? 0}, ocrMs=${result.payload.ocrMs ?? 0})`,
+        })
+        .catch(() => {});
+
+      return res.json(result.payload);
+    } catch (err) {
+      return handleRouteError(res, err, 'Failed to process waybill photograph.');
+    }
   }
-});
+);
 
 // ==========================================
 // OFFLINE BATCH SYNCHRONIZATION
@@ -1945,6 +1823,14 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
             for (const tid of tempIds) {
               localIdMap.set(tid, createRes.consignment.id);
             }
+            void smsGateAppEngine
+              .handleParcelRegistration({
+                companyId: user.companyId,
+                consignment: createRes.consignment,
+              })
+              .catch((smsErr) => {
+                console.error('[STOQWISE Android SMS Gateway] Sync registration SMS error:', smsErr);
+              });
           }
 
           results.push({
@@ -3126,55 +3012,107 @@ app.get('/api/admin/activity-logs', requirePlatformAdmin, async (req: Request, r
 });
 
 // ==========================================
-// STOQWISE SMS CENTRE: COMPANY ROUTES
+// STOQWISE AUTOMATED MESSAGE: COMPANY ROUTES
 // ==========================================
 
-function canManageSmsCentre(user: User): boolean {
+function canManageAutomatedMessage(user: User): boolean {
   return user.role === 'admin' || user.role === 'manager' || !!user.permissions?.canManageSettings;
 }
 
-function getRequestBaseUrl(req: Request): string {
-  const host = req.get('host') || '';
-  if (!host) return (process.env.APP_URL || '').trim();
-  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  const protocol = forwardedProto || req.protocol || 'https';
-  return `${protocol}://${host}`;
+function isLocalHostHeader(host: string): boolean {
+  const clean = host.trim().toLowerCase();
+  return /^localhost(:\d+)?$/.test(clean) || /^127\.0\.0\.1(:\d+)?$/.test(clean) || /^0\.0\.0\.0(:\d+)?$/.test(clean);
 }
 
-app.get('/api/sms-centre/dashboard', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+function normalizeAllowedTargetBaseUrl(candidate?: unknown): string | null {
+  if (typeof candidate !== 'string') return null;
+  const trimmed = candidate.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (
+      parsed.hostname === 'stoqwise.ai.studio' ||
+      parsed.hostname.endsWith('.run.app')
+    ) {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getRequestBaseUrl(req: Request, preferredTargetUrl?: unknown): string {
+  const allowedOverride = normalizeAllowedTargetBaseUrl(preferredTargetUrl);
+  if (allowedOverride) return allowedOverride;
+
+  const forwardedHost = String(req.headers['x-forwarded-host'] || '')
+    .split(',')[0]
+    .trim();
+  const rawHost = forwardedHost || req.get('host') || '';
+  if (rawHost && !isLocalHostHeader(rawHost)) {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const protocol = forwardedProto === 'http' || forwardedProto === 'https' ? forwardedProto : 'https';
+    const effectiveProto =
+      rawHost.includes('.run.app') || rawHost.includes('stoqwise.ai.studio') ? 'https' : protocol;
+    return `${effectiveProto}://${rawHost}`;
+  }
+
+  const envUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (envUrl && envUrl !== 'MY_APP_URL' && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1')) {
+    return envUrl;
+  }
+
+  return 'https://stoqwise.ai.studio';
+}
+
+app.get('/api/automated-message/dashboard', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
     const requestedBranch = req.query.branchId ? String(req.query.branchId) : undefined;
     const effectiveBranch = !user.permissions.canAccessAllBranches && user.branchId
       ? user.branchId
       : requestedBranch;
-    const dashboard = await smsEngine.getCompanyDashboard(user.companyId, effectiveBranch, getRequestBaseUrl(req));
-    return res.json({ success: true, ...dashboard });
+    const data = await automateEngine.getDashboard(
+      user.companyId,
+      effectiveBranch,
+      getRequestBaseUrl(req, req.query.targetBaseUrl)
+    );
+    return res.json({ success: true, ...data });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to load SMS Centre dashboard.');
+    return handleRouteError(res, err, 'Failed to load Automated Message dashboard.');
   }
 });
 
-app.put('/api/sms-centre/settings', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+app.put('/api/automated-message/settings', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to configure SMS Centre.' });
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({ error: 'Administrator or manager access required to configure Automated Message.' });
     }
-    const settings = await smsEngine.updateCompanySettings(user.companyId, user.id, user.fullName, req.body || {});
+    const settings = await automateEngine.updateSettings(user.companyId, user.id, user.fullName, req.body || {});
     return res.json({ success: true, settings });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to update SMS Centre settings.');
+    return handleRouteError(res, err, 'Failed to update Automated Message settings.');
   }
 });
 
-app.put('/api/sms-centre/templates/:eventType', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+app.put('/api/automated-message/templates/:eventType', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to edit SMS templates.' });
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({ error: 'Administrator or manager access required to edit message templates.' });
     }
-    const result = await smsEngine.saveTemplate({
+    if (req.params.eventType !== 'arrival') {
+      return res.status(400).json({
+        error: 'Only Branch Arrival automatic SMS templates are supported.',
+      });
+    }
+    const result = await automateEngine.saveTemplate({
       companyId: user.companyId,
       eventType: req.params.eventType as SmsEventType,
       templateBody: String(req.body?.templateBody || ''),
@@ -3183,21 +3121,184 @@ app.put('/api/sms-centre/templates/:eventType', requireAuth, requireActiveSubscr
       userName: user.fullName,
     });
     if (!result.success) {
-      return res.status(400).json({ error: result.error || 'Invalid SMS template.' });
+      return res.status(400).json({ error: result.error || 'Invalid message template.' });
     }
     return res.json({ success: true, template: result.template });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to save SMS template.');
+    return handleRouteError(res, err, 'Failed to save message template.');
   }
 });
 
-app.post('/api/sms-centre/test-sms', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+app.put('/api/automated-message/branch-profile', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to queue test SMS.' });
+    const requestedBranchId = String(req.body?.branchId || user.branchId || '').trim();
+    if (!requestedBranchId) {
+      return res.status(400).json({ error: 'Target branch ID is required.' });
     }
-    const result = await smsEngine.queueTestSms({
+    if (!user.permissions.canAccessAllBranches && user.branchId && requestedBranchId !== user.branchId) {
+      return res.status(403).json({ error: 'You can only update your assigned branch address and phone.' });
+    }
+
+    const branchList = await stoqwiseDb.getBranches(user.companyId);
+    const targetBranch = branchList.find((b) => b.id === requestedBranchId);
+    if (!targetBranch) {
+      return res.status(404).json({ error: 'Branch not found in your company.' });
+    }
+
+    const addressProvided = req.body?.address !== undefined;
+    const phoneProvided = req.body?.phone !== undefined;
+    const address = String(req.body?.address ?? '').trim();
+    const phone = String(req.body?.phone ?? '').trim();
+
+    if (!addressProvided && !phoneProvided) {
+      return res.status(400).json({ error: 'Branch address or contact phone number is required.' });
+    }
+
+    if (isHeadquartersBranch(targetBranch) && addressProvided) {
+      return res.status(400).json({
+        error: 'Headquarters Address is managed in Administration -> Company Profile.',
+      });
+    }
+
+    if (addressProvided && isPlaceholderAddress(address)) {
+      return res.status(400).json({
+        error: 'Full Branch Address is required and cannot be blank or a generic placeholder.',
+      });
+    }
+    if (phoneProvided && !isValidPhoneNumberInput(phone)) {
+      return res.status(400).json({ error: 'A valid Branch Contact Phone number is required.' });
+    }
+
+    const updated = await stoqwiseDb.updateBranch(
+      requestedBranchId,
+      {
+        ...(addressProvided ? { address } : {}),
+        ...(phoneProvided ? { phone } : {}),
+      },
+      user.companyId
+    );
+    if (!updated) {
+      return res.status(404).json({ error: 'Branch not found in your company.' });
+    }
+
+    return res.json({ success: true, branch: updated });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to update branch contact details.');
+  }
+});
+
+app.post('/api/automated-message/devices', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({ error: 'Administrator or manager access required to connect an Android device.' });
+    }
+    const deviceName = String(req.body?.deviceName || '').trim() || 'Company Android Phone';
+    const branchId = req.body?.branchId ? String(req.body.branchId) : undefined;
+    const result = await automateEngine.createDeviceConnection({
+      companyId: user.companyId,
+      branchId,
+      deviceName,
+      userId: user.id,
+      userName: user.fullName,
+      baseUrl: getRequestBaseUrl(req, req.body?.targetBaseUrl),
+    });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to create Automate device connection.');
+  }
+});
+
+app.post('/api/automated-message/devices/:id/disconnect', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({ error: 'Administrator or manager access required to disconnect Android devices.' });
+    }
+    const result = await automateEngine.disconnectDevice({
+      companyId: user.companyId,
+      deviceId: req.params.id,
+      userId: user.id,
+      userName: user.fullName,
+    });
+    if (!result.success) {
+      return res.status(404).json({ error: result.error });
+    }
+    return res.json({ success: true, device: result.device });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to disconnect Automate device.');
+  }
+});
+
+app.get('/api/automated-message/flow-file', async (_req: Request, res: Response) => {
+  try {
+    const flow = await automateEngine.getFlowTemplateDownload();
+    if (!flow) {
+      return res.status(404).json({
+        error: 'No base .flo Automate flow file has been uploaded yet. Upload your exported .flo flow inside Automated Message -> Setup.',
+      });
+    }
+    res.setHeader('Content-Type', flow.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${flow.fileName}"`);
+    res.setHeader('Content-Length', String(flow.buffer.length));
+    return res.send(flow.buffer);
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to serve STOQWISE Automate .flo flow file.');
+  }
+});
+
+app.post('/api/automated-message/flow-file', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({ error: 'Administrator or manager access required to upload the base .flo flow file.' });
+    }
+    const fileName = String(req.body?.fileName || '').trim();
+    const contentBase64 = String(req.body?.contentBase64 || '').trim();
+    const mimeType = req.body?.mimeType ? String(req.body.mimeType) : undefined;
+    const notes = req.body?.notes ? String(req.body.notes) : undefined;
+    if (!fileName || !contentBase64) {
+      return res.status(400).json({ error: 'Flow file name and base64 content are required.' });
+    }
+    const meta = await automateEngine.saveFlowTemplate({
+      fileName,
+      mimeType,
+      contentBase64,
+      notes,
+      userId: user.id,
+      userName: user.fullName,
+    });
+    return res.json({ success: true, flowFileMeta: meta });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to save base .flo Automate flow file.');
+  }
+});
+
+app.get('/api/automated-message/workflow-blueprint', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    const company = await stoqwiseDb.getCompany(user.companyId);
+    const blueprint = automateEngine.buildWorkflowBlueprint({
+      companyId: user.companyId,
+      companyName: company?.name,
+      baseUrl: getRequestBaseUrl(req, req.query.targetBaseUrl),
+    });
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', 'attachment; filename="stoqwise-automate-workflow.json"');
+    return res.send(JSON.stringify(blueprint, null, 2));
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to generate STOQWISE Automate workflow blueprint.');
+  }
+});
+
+app.post('/api/automated-message/test-sms', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({ error: 'Administrator or manager access required to send a test SMS.' });
+    }
+    const result = await automateEngine.queueTestJob({
       companyId: user.companyId,
       branchId: req.body?.branchId ? String(req.body.branchId) : user.branchId,
       recipientPhone: String(req.body?.recipientPhone || ''),
@@ -3209,20 +3310,20 @@ app.post('/api/sms-centre/test-sms', requireAuth, requireActiveSubscription, asy
     if (!result.success) {
       return res.status(400).json({ error: result.error });
     }
-    return res.json({ success: true, message: result.message });
+    return res.json({ success: true, job: result.job });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to queue test SMS.');
+    return handleRouteError(res, err, 'Failed to queue Automate test SMS.');
   }
 });
 
-app.get('/api/sms-centre/messages', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+app.get('/api/automated-message/jobs', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
     const requestedBranch = req.query.branchId ? String(req.query.branchId) : undefined;
     const effectiveBranch = !user.permissions.canAccessAllBranches && user.branchId
       ? user.branchId
       : requestedBranch;
-    const data = await smsEngine.listCompanyMessages({
+    const data = await automateEngine.listJobs({
       companyId: user.companyId,
       status: req.query.status ? String(req.query.status) : undefined,
       eventType: req.query.eventType ? String(req.query.eventType) : undefined,
@@ -3233,490 +3334,392 @@ app.get('/api/sms-centre/messages', requireAuth, requireNotSuspended, async (req
     });
     return res.json({ success: true, ...data });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to load SMS messages.');
+    return handleRouteError(res, err, 'Failed to load Automated Message jobs.');
   }
 });
 
-app.get('/api/sms-centre/messages/:id/attempts', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+app.get('/api/automated-message/jobs/:id/attempts', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
-    const attempts = await smsEngine.getMessageAttempts(user.companyId, req.params.id);
+    const attempts = await automateEngine.getJobAttempts(user.companyId, req.params.id);
     return res.json({ success: true, attempts });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to load SMS retry attempts.');
+    return handleRouteError(res, err, 'Failed to load SMS job attempts.');
   }
 });
 
-app.post('/api/sms-centre/messages/retry', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+app.post('/api/automated-message/jobs/retry', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
-    if (!canManageSmsCentre(user) && !user.permissions.canEdit) {
-      return res.status(403).json({ error: 'Permission denied to retry SMS messages.' });
+    if (!canManageAutomatedMessage(user) && !user.permissions.canEdit) {
+      return res.status(403).json({ error: 'Permission denied to retry failed SMS jobs.' });
     }
-    const messageIds = Array.isArray(req.body?.messageIds) ? req.body.messageIds.map(String) : undefined;
-    const result = await smsEngine.retryMessages({
+    const jobIds = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : undefined;
+    const result = await automateEngine.retryFailedJobs({
       companyId: user.companyId,
-      messageIds,
+      jobIds,
       userId: user.id,
       userName: user.fullName,
     });
     return res.json({ success: true, ...result });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to retry failed SMS messages.');
-  }
-});
-
-app.get('/api/sms-centre/bulk-arrival/candidates', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    const requestedBranch = req.query.branchId ? String(req.query.branchId) : undefined;
-    const effectiveBranch =
-      !user.permissions.canAccessAllBranches && user.branchId ? user.branchId : requestedBranch;
-    const data = await smsEngine.getBulkArrivalCandidates({
-      companyId: user.companyId,
-      branchId: effectiveBranch,
-      search: req.query.search ? String(req.query.search) : undefined,
-    });
-    return res.json({ success: true, ...data });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to load arrived parcels for bulk SMS.');
-  }
-});
-
-app.post('/api/sms-centre/bulk-arrival/send', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user) && !user.permissions.canEdit && !user.permissions.canRegister) {
-      return res.status(403).json({ error: 'Permission denied to send bulk arrival SMS notifications.' });
-    }
-    const requestedBranch = req.body?.branchId ? String(req.body.branchId) : undefined;
-    const effectiveBranch =
-      !user.permissions.canAccessAllBranches && user.branchId ? user.branchId : requestedBranch;
-
-    const result = await smsEngine.sendBulkArrivalSms({
-      companyId: user.companyId,
-      branchId: effectiveBranch,
-      consignmentIds: Array.isArray(req.body?.consignmentIds) ? req.body.consignmentIds.map(String) : [],
-      branchAddressOverride: req.body?.branchAddressOverride ? String(req.body.branchAddressOverride) : undefined,
-      customTemplate: req.body?.customTemplate ? String(req.body.customTemplate) : undefined,
-      skipAlreadyNotified: req.body?.skipAlreadyNotified !== false,
-      userId: user.id,
-      userName: user.fullName,
-    });
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-    return res.json(result);
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to dispatch bulk arrival SMS.');
-  }
-});
-
-// Branch-level contact & physical address editor (retains company name read-only; strictly isolates branch edits)
-app.put('/api/sms-centre/branch-profile', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    const requestedBranchId = String(req.body?.branchId || user.branchId || '').trim();
-    if (!requestedBranchId) {
-      return res.status(400).json({ error: 'Target branch ID is required.' });
-    }
-    if (!user.permissions.canAccessAllBranches && user.branchId && requestedBranchId !== user.branchId) {
-      return res.status(403).json({ error: 'You can only update the physical address and phone number of your assigned branch.' });
-    }
-
-    const address = String(req.body?.address ?? '').trim();
-    const phone = String(req.body?.phone ?? '').trim();
-    if (!address && !phone) {
-      return res.status(400).json({ error: 'Branch address or contact phone number is required.' });
-    }
-
-    const updated = await stoqwiseDb.updateBranch(
-      requestedBranchId,
-      {
-        ...(req.body?.address !== undefined ? { address } : {}),
-        ...(req.body?.phone !== undefined ? { phone } : {}),
-      },
-      user.companyId
-    );
-    if (!updated) {
-      return res.status(404).json({ error: 'Branch not found in your company.' });
-    }
-
-    await stoqwiseDb.createAuditLog({
-      companyId: user.companyId,
-      userId: user.id,
-      userName: user.fullName,
-      action: 'BRANCH_SMS_CONTACT_UPDATED',
-      entityType: 'BRANCH',
-      entityId: updated.id,
-      details: `Updated branch '${updated.name}' SMS contact address/phone.`,
-    });
-
-    return res.json({ success: true, branch: updated });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to update branch contact details.');
-  }
-});
-
-app.post('/api/sms-centre/gateways/pair-init', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to pair an Android phone gateway.' });
-    }
-    const deviceName = String(req.body?.deviceName || '').trim() || 'Company Android Phone';
-    const branchId = req.body?.branchId ? String(req.body.branchId) : undefined;
-    const replacesGatewayId = req.body?.replacesGatewayId ? String(req.body.replacesGatewayId) : undefined;
-    const result = await smsEngine.initiateGatewayPairing({
-      companyId: user.companyId,
-      branchId,
-      deviceName,
-      replacesGatewayId,
-      userId: user.id,
-      userName: user.fullName,
-    });
-
-    const host = req.get('host') || 'localhost:3000';
-    const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-    const serverUrl = `${protocol}://${host}`;
-    const pairingUri = `stoqwise-sms://pair?server=${encodeURIComponent(serverUrl)}&code=${encodeURIComponent(result.pairingCode)}`;
-
-    return res.json({
-      success: true,
-      ...result,
-      serverUrl,
-      pairingUri,
-    });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to generate Android gateway pairing code.');
-  }
-});
-
-app.post('/api/sms-centre/gateways/:id/disconnect', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to manage Android gateways.' });
-    }
-    const result = await smsEngine.disconnectOrRevokeGateway({
-      companyId: user.companyId,
-      gatewayId: req.params.id,
-      userId: user.id,
-      userName: user.fullName,
-      revokeToken: !!req.body?.revokeToken,
-    });
-    if (!result.success) {
-      return res.status(404).json({ error: result.error });
-    }
-    return res.json({ success: true, gateway: result.gateway });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to update Android gateway connection.');
-  }
-});
-
-app.post('/api/sms-centre/sender-applications', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to apply for sender identity.' });
-    }
-    const result = await smsEngine.submitSenderApplication({
-      companyId: user.companyId,
-      branchId: req.body?.branchId ? String(req.body.branchId) : undefined,
-      scopeType: req.body?.scopeType === 'branch' ? 'branch' : 'company',
-      companyAddress: String(req.body?.companyAddress || ''),
-      contactPersonName: String(req.body?.contactPersonName || ''),
-      contactPhone: String(req.body?.contactPhone || ''),
-      requestedSenderId: String(req.body?.requestedSenderId || ''),
-      supportingDocs: Array.isArray(req.body?.supportingDocs) ? req.body.supportingDocs : [],
-      userId: user.id,
-      userName: user.fullName,
-    });
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-    return res.json({ success: true, application: result.application });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to submit sender identity application.');
+    return handleRouteError(res, err, 'Failed to retry failed SMS jobs.');
   }
 });
 
 // ==========================================
-// STOQWISE SMS CENTRE: STOQWISE GATEWAY BRIDGE ROUTES
+// LLAMALAB AUTOMATE DEVICE API ENDPOINTS
 // ==========================================
 
-app.get('/api/sms-centre/gateway', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    const summary = await smsEngine.getCompanyStoqwiseGatewaySummary(user.companyId, getRequestBaseUrl(req));
-    return res.json({ success: true, ...summary });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to load STOQWISE Gateway connection state.');
-  }
-});
+async function requireAutomateDevice(req: Request, res: Response, next: NextFunction) {
+  const authHeader = String(req.headers.authorization || '');
+  const headerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const fallbackToken = String(req.headers['x-device-token'] || '').trim();
+  const token = headerToken || fallbackToken;
 
-app.post('/api/sms-centre/gateway/connect', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to connect STOQWISE SMS Gateway.' });
-    }
-    const { apiKey, preferredDeviceId } = req.body || {};
-    const result = await smsEngine.connectStoqwiseGateway({
-      companyId: user.companyId,
-      apiKey: String(apiKey || ''),
-      webhookBaseUrl: getRequestBaseUrl(req),
-      preferredDeviceId: preferredDeviceId ? String(preferredDeviceId) : undefined,
-      userId: user.id,
-      userName: user.fullName,
+  const authResult = await automateEngine.authenticateDeviceToken(token);
+  if (!authResult.device) {
+    return res.status(authResult.statusCode || 401).json({
+      success: false,
+      error: authResult.error || 'Unauthorized Automate device.',
     });
-    if (!result.success) {
-      return res.status(result.statusCode || 400).json({ error: result.error });
-    }
-    return res.json({ success: true, stoqwiseGateway: result.stoqwiseGateway });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to connect STOQWISE SMS Gateway.');
   }
-});
-
-app.post('/api/sms-centre/gateway/sync', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    const result = await smsEngine.syncStoqwiseGatewayDevices({
-      companyId: user.companyId,
-      webhookBaseUrl: getRequestBaseUrl(req),
-    });
-    if (!result.success) {
-      return res.status(400).json({ error: result.error, stoqwiseGateway: result.stoqwiseGateway });
-    }
-    return res.json({ success: true, stoqwiseGateway: result.stoqwiseGateway });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to refresh STOQWISE Gateway devices.');
-  }
-});
-
-app.put('/api/sms-centre/gateway/device', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to change STOQWISE Gateway device.' });
-    }
-    const { deviceId } = req.body || {};
-    if (!deviceId) {
-      return res.status(400).json({ error: 'Device ID is required.' });
-    }
-    const result = await smsEngine.selectStoqwiseGatewayDevice({
-      companyId: user.companyId,
-      deviceId: String(deviceId),
-      webhookBaseUrl: getRequestBaseUrl(req),
-      userId: user.id,
-      userName: user.fullName,
-    });
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-    return res.json({ success: true, stoqwiseGateway: result.stoqwiseGateway });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to update selected STOQWISE Gateway device.');
-  }
-});
-
-app.post('/api/sms-centre/gateway/disconnect', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to disconnect STOQWISE Gateway.' });
-    }
-    const result = await smsEngine.disconnectStoqwiseGateway({
-      companyId: user.companyId,
-      userId: user.id,
-      userName: user.fullName,
-      webhookBaseUrl: getRequestBaseUrl(req),
-    });
-    return res.json({ success: true, stoqwiseGateway: result.stoqwiseGateway });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to disconnect STOQWISE Gateway.');
-  }
-});
-
-app.post('/api/sms-centre/gateway/register-webhook', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to register gateway webhook.' });
-    }
-    const baseUrl = req.body?.baseUrl ? String(req.body.baseUrl).trim() : getRequestBaseUrl(req);
-    const result = await smsEngine.registerStoqwiseGatewayWebhook({
-      companyId: user.companyId,
-      webhookBaseUrl: baseUrl,
-      userId: user.id,
-      userName: user.fullName,
-    });
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-    return res.json({ success: true, stoqwiseGateway: result.stoqwiseGateway });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to register STOQWISE Gateway webhook.');
-  }
-});
-
-app.get('/api/sms-centre/gateway/webhook-secret', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to view webhook signing secret.' });
-    }
-    const signingSecret = await smsEngine.getStoqwiseGatewayWebhookSecretForManage(user.companyId);
-    return res.json({ success: true, signingSecret });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to retrieve webhook signing secret.');
-  }
-});
-
-app.post('/api/sms-centre/gateway/webhook-secret/rotate', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!canManageSmsCentre(user)) {
-      return res.status(403).json({ error: 'Administrator or manager access required to rotate webhook secret.' });
-    }
-    const result = await smsEngine.rotateStoqwiseGatewayWebhookSecret({
-      companyId: user.companyId,
-      baseUrl: getRequestBaseUrl(req),
-      userId: user.id,
-      userName: user.fullName,
-    });
-    return res.json(result);
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to rotate webhook signing secret.');
-  }
-});
-
-app.post('/api/sms-centre/gateway/sync-statuses', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    const updatedCount = await smsEngine.syncPendingStoqwiseGatewayStatuses(user.companyId);
-    const queueRes = await smsEngine.processCompanyStoqwiseGatewayQueue(user.companyId);
-    return res.json({ success: true, updatedCount, ...queueRes });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to synchronize STOQWISE Gateway message statuses.');
-  }
-});
-
-// Signed STOQWISE Gateway Webhook Receiver (HMAC-SHA256 + 300s timestamp replay guard)
-app.post('/api/webhooks/stoqwise-gateway/:companyId', async (req: Request, res: Response) => {
-  try {
-    const companyId = String(req.params.companyId || '').trim();
-    const signatureHeader =
-      (req.headers['x-stoqwise-signature'] as string | undefined) ||
-      (req.headers['X-Stoqwise-Signature'] as string | undefined);
-    const timestampHeader =
-      (req.headers['x-stoqwise-timestamp'] as string | undefined) ||
-      (req.headers['X-Stoqwise-Timestamp'] as string | undefined);
-    const rawBodyBuf = (req as any).rawBody as Buffer | undefined;
-    const rawBody = rawBodyBuf ? rawBodyBuf.toString('utf8') : JSON.stringify(req.body || {});
-
-    const result = await smsEngine.handleStoqwiseGatewayWebhook({
-      companyId,
-      signatureHeader,
-      timestampHeader,
-      rawBody,
-      parsedBody: req.body,
-    });
-
-    return res.status(result.statusCode).json({
-      success: result.ok,
-      status: result.status,
-      matchedMessageId: result.matchedMessageId,
-      error: result.error,
-    });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to process STOQWISE Gateway webhook event.');
-  }
-});
-
-// ==========================================
-// ANDROID SMS GATEWAY DEVICE PROTOCOL ROUTES
-// ==========================================
-
-async function requireGatewayDevice(req: Request, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const authResult = await smsEngine.authenticateGatewayToken(token);
-  if (!authResult.gateway) {
-    return res.status(authResult.statusCode || 401).json({ error: authResult.error || 'Unauthorized gateway device.' });
-  }
-  (req as any).gateway = authResult.gateway;
+  (req as any).automateDevice = authResult.device;
   next();
 }
 
-app.post('/api/sms-gateway/device/pair', async (req: Request, res: Response) => {
+app.post('/api/automate/device/authenticate', requireAutomateDevice, async (req: Request, res: Response) => {
   try {
-    const result = await smsEngine.completeGatewayPairing({
-      pairingCode: String(req.body?.pairingCode || ''),
-      deviceName: req.body?.deviceName ? String(req.body.deviceName) : undefined,
-      deviceModel: req.body?.deviceModel ? String(req.body.deviceModel) : undefined,
-      androidVersion: req.body?.androidVersion ? String(req.body.androidVersion) : undefined,
-      appVersion: req.body?.appVersion ? String(req.body.appVersion) : undefined,
-      simSlotLabel: req.body?.simSlotLabel ? String(req.body.simSlotLabel) : undefined,
-      simCarrier: req.body?.simCarrier ? String(req.body.simCarrier) : undefined,
-      simPhoneNumber: req.body?.simPhoneNumber ? String(req.body.simPhoneNumber) : undefined,
-      smsPermissionGranted: !!req.body?.smsPermissionGranted,
-      simAvailable: !!req.body?.simAvailable,
-      batteryLevel: req.body?.batteryLevel !== undefined ? Number(req.body.batteryLevel) : undefined,
-      networkType: req.body?.networkType ? String(req.body.networkType) : undefined,
+    const device = (req as any).automateDevice;
+    const result = await automateEngine.authenticateDeviceFromAndroid(device, req.body || {});
+    return res.json({
+      success: true,
+      authenticated: true,
+      ...result,
+    });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to authenticate Android Automate device.');
+  }
+});
+
+app.get('/api/automate/device/status', requireAutomateDevice, async (req: Request, res: Response) => {
+  try {
+    const device = (req as any).automateDevice;
+    const result = await automateEngine.authenticateDeviceFromAndroid(device, {});
+    return res.json({ success: true, authenticated: true, ...result });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to fetch Automate device status.');
+  }
+});
+
+app.get(['/api/automate/jobs/next', '/api/automate/jobs/poll'], requireAutomateDevice, async (req: Request, res: Response) => {
+  try {
+    const device = (req as any).automateDevice;
+    const poll = await automateEngine.pollNextJobForDevice(device);
+    return res.json({ success: true, ...poll });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to retrieve next SMS job for Automate.');
+  }
+});
+
+app.post(['/api/automate/jobs/report', '/api/automate/jobs/:id/report'], requireAutomateDevice, async (req: Request, res: Response) => {
+  try {
+    const device = (req as any).automateDevice;
+    const jobId = String(req.params.id || req.body?.jobId || '').trim();
+    if (!jobId) {
+      return res.status(400).json({ success: false, error: 'SMS jobId is required.' });
+    }
+    const result = await automateEngine.reportJobResult({
+      device,
+      jobId,
+      leaseToken: req.body?.leaseToken ? String(req.body.leaseToken) : undefined,
+      status: String(req.body?.status || req.body?.outcome || ''),
+      deliveryConfirmed: Boolean(req.body?.deliveryConfirmed),
+      failureReason: req.body?.failureReason ? String(req.body.failureReason) : req.body?.errorMessage ? String(req.body.errorMessage) : undefined,
+      failureCode: req.body?.failureCode ? String(req.body.failureCode) : req.body?.errorCode ? String(req.body.errorCode) : undefined,
+      carrierReport: req.body?.carrierReport ? String(req.body.carrierReport) : undefined,
+      permanentFailure: Boolean(req.body?.permanentFailure),
+    });
+    if (!result.success) {
+      return res.status(result.statusCode || 400).json({ success: false, error: result.error });
+    }
+    return res.json({
+      success: true,
+      duplicateIgnored: Boolean(result.duplicateIgnored),
+      job: result.job,
+    });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to record Automate SMS job result.');
+  }
+});
+
+// ==========================================
+// FREE ANDROID SMS GATEWAY (api.sms-gate.app)
+// ==========================================
+
+// ==========================================
+// DIRECT ANDROID APK RELEASE DOWNLOAD (GITHUB RELEASES API)
+// ==========================================
+
+app.get('/api/app-release/latest', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const forceRefresh = req.query.refresh === '1' || req.query.force === '1';
+  const resolved = await resolveLatestMainStoqwiseApkRelease(forceRefresh);
+  if (!resolved.ok) {
+    return res.status(resolved.status).json({
+      ok: false,
+      code: resolved.code,
+      error: resolved.message,
+    });
+  }
+  return res.json({
+    ok: true,
+    releaseTag: resolved.releaseTag,
+    releaseName: resolved.releaseName,
+    publishedAt: resolved.publishedAt,
+    fileName: resolved.downloadFileName,
+    sizeBytes: resolved.sizeBytes,
+    downloadUrl: `/api/app-release/download?tag=${encodeURIComponent(resolved.releaseTag)}`,
+  });
+});
+
+const handleDirectMainApkDownload = async (_req: Request, res: Response) => {
+  const resolved = await resolveLatestMainStoqwiseApkRelease(false);
+  if (!resolved.ok) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(resolved.status).json({
+      ok: false,
+      code: resolved.code,
+      error: resolved.message,
+    });
+  }
+
+  const streamed = await streamGithubAssetById(
+    resolved.assetId,
+    resolved.downloadFileName,
+    resolved.sizeBytes,
+    res
+  );
+  if (!streamed.ok && !res.headersSent) {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(streamed.status || 502).json({
+      ok: false,
+      error: streamed.message || 'Unable to download the STOQWISE APK right now.',
+    });
+  }
+};
+
+app.get(
+  ['/api/app-release/download', '/Stoqwise.apk', '/stoqwise.apk', '/downloads'],
+  handleDirectMainApkDownload
+);
+
+app.get('/Stoqwise-SMS.apk', (_req: Request, res: Response) => {
+  const candidates = [
+    path.resolve(__dirname, 'public', 'Stoqwise-SMS.apk'),
+    path.resolve(__dirname, 'dist', 'Stoqwise-SMS.apk'),
+  ];
+  const apkPath = candidates.find((p) => fs.existsSync(p));
+  if (!apkPath) {
+    return res.status(404).json({
+      error: 'Stoqwise-SMS.apk has not been placed in public/ yet.',
+    });
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="Stoqwise-SMS.apk"');
+  return res.sendFile(apkPath);
+});
+
+app.get('/api/sms-gateway/dashboard', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    const data = await smsGateAppEngine.getDashboard(user.companyId);
+    return res.json({ success: true, ...data });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to load Android SMS Gateway dashboard.');
+  }
+});
+
+app.post('/api/sms-gateway/connect', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({
+        error: 'Administrator or manager access required to connect Android SMS Gateway.',
+      });
+    }
+    const result = await smsGateAppEngine.connectCompanyGateway({
+      companyId: user.companyId,
+      username: String(req.body?.username || ''),
+      password: req.body?.password !== undefined ? String(req.body.password) : undefined,
+      ownerTestPhone: req.body?.ownerTestPhone ? String(req.body.ownerTestPhone) : undefined,
+      baseUrl: getRequestBaseUrl(req, req.body?.targetBaseUrl),
+      userId: user.id,
+      userName: user.fullName,
     });
     if (!result.success) {
       return res.status(400).json({ error: result.error });
     }
     return res.json(result);
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to pair Android SMS gateway device.');
+    return handleRouteError(res, err, 'Failed to connect Android SMS Gateway.');
   }
 });
 
-app.post('/api/sms-gateway/device/heartbeat', requireGatewayDevice, async (req: Request, res: Response) => {
+app.put('/api/sms-gateway/toggle', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
   try {
-    const gateway = (req as any).gateway;
-    const updated = await smsEngine.recordGatewayHeartbeat(gateway, req.body || {});
-    return res.json({ success: true, gateway: updated });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to record gateway heartbeat.');
-  }
-});
-
-app.get('/api/sms-gateway/device/poll', requireGatewayDevice, async (req: Request, res: Response) => {
-  try {
-    const gateway = (req as any).gateway;
-    const pollResult = await smsEngine.pollNextJobForGateway(gateway);
-    return res.json({ success: true, ...pollResult });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to poll SMS dispatch queue.');
-  }
-});
-
-app.post('/api/sms-gateway/device/report', requireGatewayDevice, async (req: Request, res: Response) => {
-  try {
-    const gateway = (req as any).gateway;
-    const { messageId, outcome, errorCode, errorMessage, permanentFailure, carrierReportRaw } = req.body || {};
-    if (!messageId || !['sent', 'delivered', 'failed', 'unknown'].includes(String(outcome))) {
-      return res.status(400).json({ error: 'Valid messageId and outcome (sent | delivered | failed | unknown) are required.' });
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({
+        error: 'Administrator or manager access required to toggle Auto-SMS.',
+      });
     }
-    const result = await smsEngine.reportJobOutcome({
-      gateway,
-      messageId: String(messageId),
-      outcome,
-      errorCode: errorCode ? String(errorCode) : undefined,
-      errorMessage: errorMessage ? String(errorMessage) : undefined,
-      permanentFailure: !!permanentFailure,
-      carrierReportRaw: carrierReportRaw ? String(carrierReportRaw) : undefined,
+    const result = await smsGateAppEngine.setMasterKillSwitch({
+      companyId: user.companyId,
+      enabled: Boolean(req.body?.enabled),
+      userId: user.id,
+      userName: user.fullName,
     });
     if (!result.success) {
-      return res.status(result.statusCode || 400).json({ error: result.error });
+      return res.status(400).json({ error: result.error });
     }
-    return res.json({ success: true, message: result.message });
+    return res.json(result);
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to record SMS delivery outcome.');
+    return handleRouteError(res, err, 'Failed to update Auto-SMS master switch.');
+  }
+});
+
+app.post('/api/sms-gateway/disconnect', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({
+        error: 'Administrator or manager access required to disconnect Android SMS Gateway.',
+      });
+    }
+    const result = await smsGateAppEngine.disconnectGateway({
+      companyId: user.companyId,
+      userId: user.id,
+      userName: user.fullName,
+    });
+    return res.json(result);
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to disconnect Android SMS Gateway.');
+  }
+});
+
+app.post('/api/sms-gateway/test-sms', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({
+        error: 'Administrator or manager access required to send a test SMS.',
+      });
+    }
+    const result = await smsGateAppEngine.sendTestSms({
+      companyId: user.companyId,
+      recipientPhone: String(req.body?.recipientPhone || ''),
+      userId: user.id,
+      userName: user.fullName,
+    });
+    if (!result.success) {
+      return res.status(400).json({ error: result.error, log: result.log });
+    }
+    return res.json(result);
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to send test SMS.');
+  }
+});
+
+app.put('/api/sms-gateway/templates/arrival', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user)) {
+      return res.status(403).json({
+        error: 'Administrator or manager access required to edit message templates.',
+      });
+    }
+    const result = await smsGateAppEngine.saveArrivalTemplate({
+      companyId: user.companyId,
+      templateBody: String(req.body?.templateBody || ''),
+      isActive: req.body?.isActive,
+      userId: user.id,
+      userName: user.fullName,
+    });
+    if (!result.success) {
+      return res.status(400).json({ error: result.error });
+    }
+    return res.json({ success: true, template: result.template });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to save arrival SMS template.');
+  }
+});
+
+app.get('/api/sms-gateway/logs', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    const logs = await smsGateAppEngine.listLogs({
+      companyId: user.companyId,
+      status: req.query.status ? String(req.query.status) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      limit: req.query.limit ? Number(req.query.limit) : 50,
+    });
+    return res.json({ success: true, logs });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to load SMS delivery logs.');
+  }
+});
+
+app.post('/api/sms-gateway/logs/:id/retry', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    if (!canManageAutomatedMessage(user) && !user.permissions.canEdit) {
+      return res.status(403).json({ error: 'Permission denied to retry failed SMS.' });
+    }
+    const result = await smsGateAppEngine.retryLog({
+      companyId: user.companyId,
+      logId: req.params.id,
+      userId: user.id,
+      userName: user.fullName,
+    });
+    if (!result.success) {
+      return res.status(400).json({ error: result.error, log: result.log });
+    }
+    return res.json(result);
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to retry SMS.');
+  }
+});
+
+app.post('/api/sms-gateway/logs/:id/sync-status', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    const result = await smsGateAppEngine.syncLogStatusFromCloud({
+      companyId: user.companyId,
+      logId: req.params.id,
+    });
+    if (!result.success) {
+      return res.status(400).json({ error: result.error });
+    }
+    return res.json(result);
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to check SMS status.');
+  }
+});
+
+app.post('/api/sms-gateway/webhook/:companyId', async (req: Request, res: Response) => {
+  try {
+    const token = String(
+      req.query.token || req.headers['x-webhook-token'] || ''
+    ).trim();
+    const result = await smsGateAppEngine.handleIncomingWebhook({
+      companyId: req.params.companyId,
+      token,
+      body: req.body,
+    });
+    return res.status(result.statusCode).json(result);
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to process SMS Gateway webhook.');
   }
 });
 
@@ -3835,10 +3838,14 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`STOQWISE Server listening on port ${PORT}`);
+    prewarmIntakeOcr();
   });
 
-  // Background sweep for SMS Centre queues, expired Gateway leases, and pending webhook retries (every 60s)
+  // Background sweep for Automate leases, SMS queues, expired Gateway leases, and pending webhook retries (every 60s)
   const interval = setInterval(() => {
+    automateEngine.recoverExpiredJobLeases().catch((err: unknown) => {
+      console.error('[STOQWISE Automate Lease Recovery] Error:', err);
+    });
     smsEngine.processAllActiveGatewayQueues().catch((err) => {
       console.error('[STOQWISE SMS Worker] Sweep error:', err);
     });

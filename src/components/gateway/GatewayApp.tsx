@@ -515,7 +515,7 @@ export const GatewayApp: React.FC = () => {
                     },
                     {
                       num: '04. Connect & Send',
-                      text: 'Paste your API key into STOQWISE SMS Centre or any external app.',
+                      text: 'Paste your API key into your external logistics tools or webhook workflow.',
                     },
                   ].map((s) => (
                     <div key={s.num} className="p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">

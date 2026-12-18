@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Consignment, Company } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { useSync } from '../context/SyncContext';
 import { ModalPortal } from './ModalPortal';
 import {
   buildConsignmentArrivalWhatsAppMessage,
@@ -22,12 +23,14 @@ import {
   normalizeReceiverNameForWhatsApp,
   hasReceiverPhoneNumber,
 } from '../utils/whatsappUtils';
+import { resolveParcelCollectionAddress } from '../utils/collectionAddressUtils';
 
 interface WhatsAppMessageModalProps {
   consignment: Consignment | null;
   companyOverride?: Company | null;
   isOpen: boolean;
   onClose: () => void;
+  onNavigateToSettings?: (tab: 'company' | 'branches') => void;
 }
 
 export const WhatsAppMessageModal: React.FC<WhatsAppMessageModalProps> = ({
@@ -35,8 +38,10 @@ export const WhatsAppMessageModal: React.FC<WhatsAppMessageModalProps> = ({
   companyOverride,
   isOpen,
   onClose,
+  onNavigateToSettings,
 }) => {
   const { company } = useAuth();
+  const { branches } = useSync();
   const [messageText, setMessageText] = useState('');
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -50,11 +55,21 @@ export const WhatsAppMessageModal: React.FC<WhatsAppMessageModalProps> = ({
       : null;
 
   const companyName = activeCompany?.name?.trim() || '';
+  const collectionResolution = consignment
+    ? resolveParcelCollectionAddress({
+        company: activeCompany,
+        branches,
+        consignment,
+      })
+    : null;
+  const resolvedCollectionAddress = collectionResolution?.address || '';
+
   const defaultMessage = consignment
     ? buildConsignmentArrivalWhatsAppMessage({
         companyName,
         waybillCode: consignment.code,
         receiverName: consignment.receiverName,
+        collectionAddress: resolvedCollectionAddress,
       })
     : '';
 
@@ -65,20 +80,33 @@ export const WhatsAppMessageModal: React.FC<WhatsAppMessageModalProps> = ({
           companyName,
           waybillCode: consignment.code,
           receiverName: consignment.receiverName,
+          collectionAddress: resolvedCollectionAddress,
         })
       );
       setCopied(false);
       setCopyError(null);
     }
-  }, [isOpen, consignment?.id, consignment?.code, consignment?.receiverName, companyName]);
+  }, [
+    isOpen,
+    consignment?.id,
+    consignment?.code,
+    consignment?.receiverName,
+    companyName,
+    resolvedCollectionAddress,
+  ]);
 
   if (!isOpen || !consignment || !hasReceiverPhoneNumber(consignment.receiverPhone)) return null;
 
-  // Strict cross-company safeguard
+  // Strict cross-company safeguard + required HQ/Branch address check
   const isSameCompany = !!company && consignment.companyId === company.id;
+  const collectionAddressMissing = !!collectionResolution?.isMissing;
   const phoneCheck = formatPhoneForWhatsApp(consignment.receiverPhone);
   const canLaunchWhatsApp =
-    isSameCompany && !!companyName && phoneCheck.isValid && messageText.trim().length > 0;
+    isSameCompany &&
+    !!companyName &&
+    !collectionAddressMissing &&
+    phoneCheck.isValid &&
+    messageText.trim().length > 0;
   const whatsAppUrl = canLaunchWhatsApp
     ? buildWhatsAppDirectUrl(phoneCheck.waDigits, messageText)
     : '#';
@@ -189,6 +217,24 @@ export const WhatsAppMessageModal: React.FC<WhatsAppMessageModalProps> = ({
                   </span>
                 </div>
               </div>
+
+              {collectionResolution && (
+                <div className="sm:col-span-2 pt-2 border-t border-[#C5D6F5]/70 flex items-start gap-2">
+                  <Building2 className="w-3.5 h-3.5 text-[#2457D6] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="text-[11px] text-[#5C6F91] block">
+                      Collection Point ({collectionResolution.targetType === 'headquarters' ? 'Headquarters' : collectionResolution.branchName})
+                    </span>
+                    <span
+                      className={`font-bold block ${
+                        collectionAddressMissing ? 'text-rose-700' : 'text-[#101C36]'
+                      }`}
+                    >
+                      {collectionResolution.address || 'Address missing — configure in Settings'}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {!isSameCompany && (
@@ -197,6 +243,27 @@ export const WhatsAppMessageModal: React.FC<WhatsAppMessageModalProps> = ({
                 <span>
                   This consignment does not belong to your active company account. WhatsApp messaging is blocked.
                 </span>
+              </div>
+            )}
+
+            {isSameCompany && collectionResolution && collectionAddressMissing && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start justify-between gap-3 font-medium">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{collectionResolution.missingReason}</span>
+                </div>
+                {onNavigateToSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onNavigateToSettings(collectionResolution.settingsTargetTab);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Open Settings
+                  </button>
+                )}
               </div>
             )}
 
@@ -262,8 +329,8 @@ export const WhatsAppMessageModal: React.FC<WhatsAppMessageModalProps> = ({
             <button
               type="button"
               onClick={handleCopyMessage}
-              disabled={!messageText.trim()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] bg-white hover:bg-[#DCE6FA] border border-[#C5D6F5] text-[#101C36] rounded-xl text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
+              disabled={collectionAddressMissing || !messageText.trim()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] bg-white hover:bg-[#DCE6FA] border border-[#C5D6F5] text-[#101C36] rounded-xl text-xs font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-[#2457D6]" />}
               <span>{copied ? 'Copied!' : 'Copy Message'}</span>

@@ -24,19 +24,30 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
+import {
+  isHeadquartersBranch,
+  isPlaceholderAddress,
+  isValidPhoneNumberInput,
+} from '../utils/collectionAddressUtils';
 
 const FIELD_INPUT =
   'w-full px-3.5 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15 transition-all';
 
 interface ManagementViewProps {
   onOpenWhatsAppInbox?: () => void;
+  initialTab?: 'company' | 'branches' | 'employees' | 'security' | 'audit';
 }
 
-export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppInbox }) => {
+export const ManagementView: React.FC<ManagementViewProps> = ({
+  onOpenWhatsAppInbox,
+  initialTab,
+}) => {
   const { user, company, updateCompany, updateUser } = useAuth();
   const { branches, refreshData } = useSync();
 
-  const [activeTab, setActiveTab] = useState<'company' | 'branches' | 'employees' | 'security' | 'audit'>('company');
+  const [activeTab, setActiveTab] = useState<'company' | 'branches' | 'employees' | 'security' | 'audit'>(
+    initialTab || 'company'
+  );
 
   // Company Form
   const [compName, setCompName] = useState(company?.name || '');
@@ -147,6 +158,22 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
   }, [user?.username]);
 
   useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (!company) return;
+    setCompName(company.name || '');
+    setCompProfile(company.profile || '');
+    setCompAddress(company.address || '');
+    setCompPhone(company.contactPhone || '');
+    setCompState(company.state || 'Lagos');
+    setCompCac(company.cacNumber || '');
+  }, [company]);
+
+  useEffect(() => {
     if (empOtpCooldown <= 0 && emailOtpCooldown <= 0) return;
     const t = setInterval(() => {
       setEmpOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
@@ -159,6 +186,13 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
     e.preventDefault();
     if (!user) return;
     setCompSaveError(null);
+
+    if (isPlaceholderAddress(compAddress)) {
+      setCompSaveError(
+        'Please enter a complete Headquarters Address (street, area, and city) before saving.'
+      );
+      return;
+    }
 
     try {
       const res = await fetch('/api/company', {
@@ -195,6 +229,21 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
     e.preventDefault();
     if (!newBranchName.trim() || !newBranchCode.trim() || !user) return;
     setBranchFormMsg(null);
+
+    if (isPlaceholderAddress(newBranchAddress)) {
+      setBranchFormMsg({
+        type: 'error',
+        text: 'Full Branch Address is required (street, area, and city) and cannot be a placeholder.',
+      });
+      return;
+    }
+    if (!isValidPhoneNumberInput(newBranchPhone)) {
+      setBranchFormMsg({
+        type: 'error',
+        text: 'Please enter a valid Branch Contact Phone number.',
+      });
+      return;
+    }
 
     try {
       const res = await fetch('/api/branches', {
@@ -243,6 +292,16 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
   const handleUpdateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingBranch || !user) return;
+    if (isPlaceholderAddress(editBranchAddress)) {
+      setBranchActionError(
+        'Full Branch Address is required (street, area, and city) and cannot be blank or a generic placeholder.'
+      );
+      return;
+    }
+    if (!isValidPhoneNumberInput(editBranchPhone)) {
+      setBranchActionError('A valid Branch Contact Phone number is required.');
+      return;
+    }
     setBranchActionLoading(true);
     setBranchActionError(null);
 
@@ -783,6 +842,15 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
             </p>
           </div>
 
+          {isPlaceholderAddress(company?.address) && (
+            <div className="bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3 rounded-xl text-xs font-medium flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                <strong>Headquarters Address required:</strong> Enter your full Headquarters Address below so STOQWISE can include it in Headquarters Automated SMS and WhatsApp arrival notices.
+              </span>
+            </div>
+          )}
+
           {compSavedMsg && (
             <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2">
               <Check className="w-4 h-4 text-emerald-600" />
@@ -826,14 +894,19 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-[#101C36] mb-1.5">
-                  Headquarters Address
+                  Headquarters Address *
                 </label>
                 <input
                   type="text"
+                  required
                   value={compAddress}
                   onChange={(e) => setCompAddress(e.target.value)}
+                  placeholder="e.g. 24 Ikorodu Road, Yaba, Lagos"
                   className={FIELD_INPUT}
                 />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Used for Headquarters parcel collection in Automated SMS and WhatsApp arrival notices.
+                </p>
               </div>
 
               <div>
@@ -940,12 +1013,13 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <div>
-                  <label className="block text-xs font-semibold text-[#101C36] mb-1">Terminal Address</label>
+                  <label className="block text-xs font-semibold text-[#101C36] mb-1">Full Branch Address *</label>
                   <input
                     type="text"
+                    required
                     value={newBranchAddress}
                     onChange={(e) => setNewBranchAddress(e.target.value)}
-                    placeholder="Street or Park location"
+                    placeholder="e.g. 15 Aba-Owerri Road, Aba"
                     className={FIELD_INPUT}
                   />
                 </div>
@@ -964,9 +1038,10 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#101C36] mb-1">Contact Phone</label>
+                  <label className="block text-xs font-semibold text-[#101C36] mb-1">Contact Phone *</label>
                   <input
                     type="tel"
+                    required
                     value={newBranchPhone}
                     onChange={(e) => setNewBranchPhone(e.target.value)}
                     placeholder="+234..."
@@ -985,16 +1060,32 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {branches.map((b) => (
+            {branches.map((b) => {
+              const isHq = isHeadquartersBranch(b);
+              const displayedAddress = isHq
+                ? isPlaceholderAddress(company?.address)
+                  ? ''
+                  : (company?.address || '').trim()
+                : isPlaceholderAddress(b.address)
+                ? ''
+                : (b.address || '').trim();
+              return (
               <div
                 key={b.id}
                 className="bg-white p-5 rounded-2xl border border-[#DCE6FA] flex flex-col justify-between gap-4 hover:border-[#2457D6]/40 hover:shadow-md transition-all"
               >
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-bold text-[#2457D6] bg-[#EEF4FF] border border-[#C5D6F5] px-2.5 py-0.5 rounded-lg">
-                      {b.code}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-xs font-bold text-[#2457D6] bg-[#EEF4FF] border border-[#C5D6F5] px-2.5 py-0.5 rounded-lg">
+                        {b.code}
+                      </span>
+                      {isHq && (
+                        <span className="text-[10px] font-bold uppercase tracking-wide bg-[#FFF4E8] text-[#B85908] border border-[#FDBA74] px-2 py-0.5 rounded-md">
+                          Headquarters
+                        </span>
+                      )}
+                    </div>
                     <span
                       className={`inline-flex items-center gap-1.5 text-xs font-bold ${
                         b.status === 'active' ? 'text-emerald-700' : 'text-slate-500'
@@ -1009,7 +1100,15 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
                     </span>
                   </div>
                   <h4 className="font-bold text-base text-[#101C36] pt-1">{b.name}</h4>
-                  <p className="text-xs text-slate-500">{b.address || 'Central Terminal'}</p>
+                  {displayedAddress ? (
+                    <p className="text-xs text-slate-600">{displayedAddress}</p>
+                  ) : (
+                    <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                      {isHq
+                        ? 'HQ address missing — complete in Company Profile'
+                        : 'Branch address missing — edit branch to complete'}
+                    </p>
+                  )}
                   <p className="text-xs text-slate-600 font-semibold">{b.state || 'Lagos'}</p>
                   {b.phone && (
                     <p className="text-xs text-slate-600 font-medium flex items-center gap-1.5 tabular-nums">
@@ -1041,7 +1140,8 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1760,10 +1860,11 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
                 </div>
                 <div>
                   <label className="block font-semibold text-[#101C36] mb-1">
-                    Contact Phone
+                    Contact Phone *
                   </label>
                   <input
                     type="tel"
+                    required
                     value={editBranchPhone}
                     onChange={(e) => setEditBranchPhone(e.target.value)}
                     className={FIELD_INPUT}
@@ -1773,12 +1874,14 @@ export const ManagementView: React.FC<ManagementViewProps> = ({ onOpenWhatsAppIn
 
               <div>
                 <label className="block font-semibold text-[#101C36] mb-1">
-                  Terminal Street Address
+                  Full Branch Address *
                 </label>
                 <input
                   type="text"
+                  required
                   value={editBranchAddress}
                   onChange={(e) => setEditBranchAddress(e.target.value)}
+                  placeholder="Street, area, and city"
                   className={FIELD_INPUT}
                 />
               </div>

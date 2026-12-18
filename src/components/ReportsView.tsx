@@ -1,16 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useSync } from '../context/SyncContext';
-import { SimpleDailyAccountingSummary } from '../types';
 import { ExcelExportModal } from './ExcelExportModal';
 import {
   FileSpreadsheet,
   AlertTriangle,
   ShieldCheck,
-  Calendar,
-  Banknote,
-  PackageCheck,
-  Warehouse,
 } from 'lucide-react';
 
 interface ReportsViewProps {
@@ -18,48 +13,12 @@ interface ReportsViewProps {
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigateToBilling }) => {
-  const { user } = useAuth();
+  const { user: _user } = useAuth();
   const { consignments, branches } = useSync();
 
   const [period, setPeriod] = useState<'today' | 'week' | 'month' | 'all'>('today');
-  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [selectedBranch, setSelectedBranch] = useState<string>('all');
-  const [accounting, setAccounting] = useState<SimpleDailyAccountingSummary | null>(null);
-  const [loadingAccounting, setLoadingAccounting] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    async function loadSummary() {
-      if (!user) return;
-      try {
-        setLoadingAccounting(true);
-        const params = new URLSearchParams();
-        if (selectedDate) params.set('date', selectedDate);
-        if (selectedBranch) params.set('branchId', selectedBranch);
-        const res = await fetch(`/api/reports/daily-summary?${params.toString()}`, {
-          headers: {
-            'x-user-id': user.id,
-            'x-company-id': user.companyId,
-          },
-        });
-        if (res.ok && active) {
-          const data = await res.json();
-          if (data.accounting) {
-            setAccounting(data.accounting);
-          }
-        }
-      } catch (e) {
-        console.error(e);
-      } finally {
-        if (active) setLoadingAccounting(false);
-      }
-    }
-    loadSummary();
-    return () => {
-      active = false;
-    };
-  }, [user, selectedDate, selectedBranch, consignments]);
 
   const now = new Date();
   const filteredConsignments = consignments.filter((c) => {
@@ -118,25 +77,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigateToBilling })
               <span>Audit &amp; Reconciliation Suite</span>
             </p>
             <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight mt-1">
-              Operational Reports &amp; Simple Daily Accounting
+              Operational Reports &amp; Reconciliation
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 mt-1">
-              Clear daily figures for goods collected, money paid, and goods remaining in store.
+              Station throughput, parcel release efficiency, and multi-branch stock reconciliation.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] bg-white border border-[#C5D6F5] rounded-xl text-xs font-semibold text-[#101C36]">
-              <Calendar className="w-3.5 h-3.5 text-[#2457D6]" />
-              <input
-                type="date"
-                value={selectedDate}
-                max={new Date().toISOString().split('T')[0]}
-                onChange={(e) => setSelectedDate(e.target.value || new Date().toISOString().split('T')[0])}
-                className="bg-transparent focus:outline-none text-xs font-bold text-[#101C36] cursor-pointer"
-                aria-label="Accounting date"
-              />
-            </label>
 
             <div className="inline-flex p-1 bg-white/10 rounded-xl border border-white/15 text-xs font-semibold">
               {(['today', 'week', 'month', 'all'] as const).map((p) => (
@@ -180,81 +128,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigateToBilling })
           </div>
         </div>
       </div>
-
-      {/* Simple Daily Accounting (Strictly 3 Figures) */}
-      <section className="bg-white rounded-3xl border border-[#DCE6FA] p-5 sm:p-6 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm sm:text-base font-bold text-[#101C36]">
-              Simple Daily Accounting ({accounting?.date || selectedDate})
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Only confirmed paid charges are counted. Unpaid (&ldquo;not paid&rdquo;) records are excluded.
-            </p>
-          </div>
-          {loadingAccounting && (
-            <span className="text-xs font-semibold text-[#2457D6]">Updating figures...</span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="p-5 rounded-2xl bg-[#EEF4FF] border border-[#C5D6F5] flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#2457D6]">
-                1. Goods Collected
-              </span>
-              <PackageCheck className="w-4 h-4 text-[#2457D6]" />
-            </div>
-            <p className="text-3xl font-bold text-[#101C36] tabular-nums mt-2 leading-none">
-              {accounting ? accounting.goodsCollected.toLocaleString() : '0'}
-            </p>
-            <p className="text-xs text-slate-600 mt-2">
-              {accounting?.collectionEventsCount ?? 0} pickup release(s) recorded on {accounting?.date || selectedDate}
-            </p>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
-                2. Money Paid
-              </span>
-              <Banknote className="w-4 h-4 text-emerald-700" />
-            </div>
-            <p className="text-3xl font-bold text-emerald-800 tabular-nums mt-2 leading-none">
-              ₦{(accounting?.totalMoneyPaidNgn ?? 0).toLocaleString()}
-            </p>
-            <div className="mt-2.5 pt-2.5 border-t border-emerald-200/80 grid grid-cols-2 gap-2 text-xs tabular-nums">
-              <div>
-                <span className="text-slate-600 block text-[11px]">Waybill Payment</span>
-                <span className="font-bold text-[#101C36]">
-                  ₦{(accounting?.waybillPaidNgn ?? 0).toLocaleString()}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-600 block text-[11px]">Storekeeping Payment</span>
-                <span className="font-bold text-[#101C36]">
-                  ₦{(accounting?.storekeepingPaidNgn ?? 0).toLocaleString()}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-[#101C36] text-white flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#FF922E]">
-                3. Goods Remaining in Store
-              </span>
-              <Warehouse className="w-4 h-4 text-[#FF922E]" />
-            </div>
-            <p className="text-3xl font-bold text-white tabular-nums mt-2 leading-none">
-              {(accounting?.goodsRemainingInStore ?? totalParcelsRemaining).toLocaleString()}
-            </p>
-            <p className="text-xs text-slate-300 mt-2">
-              Across {accounting?.activeStoreConsignmentsCount ?? 0} consignment(s) currently in store
-            </p>
-          </div>
-        </div>
-      </section>
 
       {/* Reconciliation Verification Notice */}
       {hasDiscrepancy ? (

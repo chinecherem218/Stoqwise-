@@ -1,5 +1,6 @@
 import express, { Express, NextFunction, Request, Response } from 'express';
 import fs from 'fs';
+import path from 'path';
 import type { GwApiKeyRecord, GwDeviceRecord, GwUserAccount } from '../src/types.ts';
 import { ensureSourceBundleZip, gatewayEngine } from './gatewayEngine.ts';
 import { streamGithubReleaseApk } from './githubReleaseService.ts';
@@ -689,7 +690,23 @@ export function registerGatewayRoutes(
   });
 
   app.get('/downloads/stoqwise.apk', async (_req: Request, res: Response) => {
-    return streamVerifiedApk('com.stoqwise.app', 'stoqwise.apk', res);
+    const localCandidates = [
+      path.resolve(process.cwd(), 'public', 'Stoqwise.apk'),
+      path.resolve(process.cwd(), 'public', 'stoqwise.apk'),
+      path.resolve(process.cwd(), 'dist', 'Stoqwise.apk'),
+      path.resolve(process.cwd(), 'dist', 'stoqwise.apk'),
+    ];
+    const localApk = localCandidates.find((p) => fs.existsSync(p));
+    if (localApk) {
+      const stat = fs.statSync(localApk);
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="Stoqwise.apk"');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-cache');
+      return fs.createReadStream(localApk).pipe(res);
+    }
+    return streamVerifiedApk('com.stoqwise.app', 'Stoqwise.apk', res);
   });
 
   app.get('/downloads/stoqwise-sms-gateway.apk', async (_req: Request, res: Response) => {
