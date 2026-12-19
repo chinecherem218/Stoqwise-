@@ -5,10 +5,10 @@ import { Consignment, Driver } from '../types';
 import { generateConsignmentPDF } from '../utils/exportUtils';
 import { compressImageFile } from '../utils/imageUtils';
 import {
-  createBlankWaybillDraft,
-  type ExtractedWaybillDraft,
-  type WaybillIntakeResult,
-} from '../utils/waybillIntakeEngine';
+  createEmptyScanFields,
+  type ScanCoreResult,
+  type ScanWaybillFields,
+} from '../scanCore/types';
 import {
   CONSIGNMENT_DRAFT_FIELDS_KEY,
   CONSIGNMENT_DRAFT_MEDIA_KEY,
@@ -35,7 +35,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
-import { WaybillGalleryScanner } from './WaybillGalleryScanner';
+import { WaybillScannerV2 } from './WaybillScannerV2';
 
 interface ConsignmentRegistrationModalProps {
   isOpen: boolean;
@@ -232,7 +232,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   }, []);
 
   const writeExtractedDraftToSession = useCallback(
-    (draft: ExtractedWaybillDraft) => {
+    (draft: ScanWaybillFields) => {
       if (!isOpen || successCode) return;
       const snapshot: ConsignmentDraftFields = {
         senderName: draft.senderName,
@@ -265,7 +265,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   );
 
   const handleWaybillScanResult = useCallback(
-    (result: WaybillIntakeResult) => {
+    (result: ScanCoreResult) => {
       const d = result.extracted;
       // Each scan resets scanned fields cleanly so previous waybill values never leak across parcels
       setError(null);
@@ -284,9 +284,9 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
       setParcelCount(d.parcelCount >= 1 ? d.parcelCount : 1);
       setDescription(d.description);
       setWaybillPaymentStatus(d.waybillPaymentStatus);
-      setWaybillPrice(d.waybillPrice);
+      setWaybillPrice(d.waybillPaymentStatus === 'paid' ? '' : d.waybillPrice);
       setStorekeepingPaymentStatus(d.storekeepingPaymentStatus);
-      setStorekeepingPrice(d.storekeepingPrice);
+      setStorekeepingPrice(d.storekeepingPaymentStatus === 'paid' ? '' : d.storekeepingPrice);
       setUncertainFields(result.uncertainFields);
       pendingScrollRestoreRef.current = true;
       writeExtractedDraftToSession(d);
@@ -302,7 +302,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     setSavedOffline(false);
     setRegisteredRecord(null);
     setError(null);
-    const blank = createBlankWaybillDraft();
+    const blank = createEmptyScanFields();
     setSenderName(blank.senderName);
     setSenderPhone(blank.senderPhone);
     setReceiverName(blank.receiverName);
@@ -602,20 +602,12 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
       setError('Please enter a valid numeric amount for Waybill Price, or choose PAID / clear selection.');
       return;
     }
-    if (waybillPaymentStatus === 'paid' && waybillPrice.trim() && (isNaN(Number(waybillPrice)) || Number(waybillPrice) < 0)) {
-      setError('Waybill paid amount must be a valid non-negative number.');
-      return;
-    }
     if (storekeepingPrice.trim() && !storekeepingPaymentStatus) {
       setError('Please select PAID or NOT PAID for Storekeeping Price (or click Clear).');
       return;
     }
     if (storekeepingPaymentStatus === 'not_paid' && (!storekeepingPrice.trim() || isNaN(Number(storekeepingPrice)) || Number(storekeepingPrice) < 0)) {
       setError('Please enter a valid numeric amount for Storekeeping Price, or choose PAID / clear selection.');
-      return;
-    }
-    if (storekeepingPaymentStatus === 'paid' && storekeepingPrice.trim() && (isNaN(Number(storekeepingPrice)) || Number(storekeepingPrice) < 0)) {
-      setError('Storekeeping paid amount must be a valid non-negative number.');
       return;
     }
 
@@ -642,9 +634,9 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
         damageNotes: isDamaged ? damageNotes : '',
         damagePhotos: isDamaged ? damagePhotos : [],
         waybillPaymentStatus: waybillPaymentStatus || undefined,
-        waybillPrice: waybillPaymentStatus && waybillPrice.trim() ? Number(waybillPrice) : undefined,
+        waybillPrice: waybillPaymentStatus === 'not_paid' && waybillPrice.trim() ? Number(waybillPrice) : undefined,
         storekeepingPaymentStatus: storekeepingPaymentStatus || undefined,
-        storekeepingPrice: storekeepingPaymentStatus && storekeepingPrice.trim() ? Number(storekeepingPrice) : undefined,
+        storekeepingPrice: storekeepingPaymentStatus === 'not_paid' && storekeepingPrice.trim() ? Number(storekeepingPrice) : undefined,
         saveDriverToFleet: driverLookupStatus === 'matched' ? true : saveDriverToFleet,
         clientOpId: pendingClientOpIdRef.current,
       };
@@ -794,9 +786,10 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
               )}
 
               {company?.aiScannerEnabled !== false && user && (
-                <WaybillGalleryScanner
+                <WaybillScannerV2
                   userId={user.id}
                   companyId={user.companyId}
+                  userEmail={user.email}
                   isOpen={isOpen}
                   resetSignal={scannerResetSignal}
                   onScanResult={handleWaybillScanResult}
@@ -846,7 +839,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-[#101C36] mb-1.5">
-                    Origin City / Park <span className="text-[11px] font-normal text-[#5C6F91]">(Optional)</span>
+                    Origin Location <span className="text-[11px] font-normal text-[#5C6F91]">(Optional)</span>
                     {isFieldUncertain('fromCity') && (
                       <span className="ml-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
                         Verify scanned text
@@ -860,13 +853,13 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       setFromCity(e.target.value);
                       clearFieldUncertainty('fromCity');
                     }}
-                    placeholder="e.g. Aba"
+                    placeholder="Street, park, town, city or state"
                     className={`${inputClass} ${isFieldUncertain('fromCity') ? 'border-amber-500 ring-2 ring-amber-400/30 bg-amber-50/40' : ''}`}
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[#101C36] mb-1.5">
-                    Destination City / Park <span className="text-[11px] font-normal text-[#5C6F91]">(Optional)</span>
+                    Destination Location <span className="text-[11px] font-normal text-[#5C6F91]">(Optional)</span>
                     {isFieldUncertain('toCity') && (
                       <span className="ml-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
                         Verify scanned text
@@ -880,7 +873,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       setToCity(e.target.value);
                       clearFieldUncertainty('toCity');
                     }}
-                    placeholder="e.g. Lagos"
+                    placeholder="Street, avenue, estate, city or state"
                     className={`${inputClass} ${isFieldUncertain('toCity') ? 'border-amber-500 ring-2 ring-amber-400/30 bg-amber-50/40' : ''}`}
                   />
                 </div>
@@ -1269,10 +1262,12 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                         type="button"
                         onClick={() => {
                           clearFieldUncertainty('waybillPaymentStatus');
+                          clearFieldUncertainty('waybillPrice');
                           if (waybillPaymentStatus === 'paid') {
                             setWaybillPaymentStatus('');
                           } else {
                             setWaybillPaymentStatus('paid');
+                            setWaybillPrice('');
                           }
                         }}
                         className={`h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
@@ -1304,14 +1299,12 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       </button>
                     </div>
 
-                    {(waybillPaymentStatus === 'paid' || waybillPaymentStatus === 'not_paid' || waybillPrice.trim().length > 0) && (
+                    {(waybillPaymentStatus === 'not_paid' || (!waybillPaymentStatus && waybillPrice.trim().length > 0)) && (
                       <div className="space-y-1">
                         <label className="block text-[11px] font-medium text-[#2D3B55]">
                           {waybillPaymentStatus === 'not_paid'
                             ? 'Enter Waybill Amount Due (₦) *'
-                            : waybillPaymentStatus === 'paid'
-                              ? 'Waybill Amount Paid (₦ — Optional)'
-                              : 'Waybill Amount (₦) — select PAID or NOT PAID to save'}
+                            : 'Waybill Amount (₦) — select PAID or NOT PAID to save'}
                           {isFieldUncertain('waybillPrice') && (
                             <span className="ml-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
                               Verify
@@ -1378,10 +1371,12 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                         type="button"
                         onClick={() => {
                           clearFieldUncertainty('storekeepingPaymentStatus');
+                          clearFieldUncertainty('storekeepingPrice');
                           if (storekeepingPaymentStatus === 'paid') {
                             setStorekeepingPaymentStatus('');
                           } else {
                             setStorekeepingPaymentStatus('paid');
+                            setStorekeepingPrice('');
                           }
                         }}
                         className={`h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
@@ -1413,14 +1408,12 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                       </button>
                     </div>
 
-                    {(storekeepingPaymentStatus === 'paid' || storekeepingPaymentStatus === 'not_paid' || storekeepingPrice.trim().length > 0) && (
+                    {(storekeepingPaymentStatus === 'not_paid' || (!storekeepingPaymentStatus && storekeepingPrice.trim().length > 0)) && (
                       <div className="space-y-1">
                         <label className="block text-[11px] font-medium text-[#2D3B55]">
                           {storekeepingPaymentStatus === 'not_paid'
                             ? 'Enter Storekeeping Amount Due (₦) *'
-                            : storekeepingPaymentStatus === 'paid'
-                              ? 'Storekeeping Amount Paid (₦ — Optional)'
-                              : 'Storekeeping Amount (₦) — select PAID or NOT PAID to save'}
+                            : 'Storekeeping Amount (₦) — select PAID or NOT PAID to save'}
                           {isFieldUncertain('storekeepingPrice') && (
                             <span className="ml-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
                               Verify

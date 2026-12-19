@@ -26,14 +26,14 @@ import {
   isValidPhoneNumberInput,
 } from './src/utils/collectionAddressUtils.ts';
 import {
-  extractWaybillFromBuffer,
-  MAX_SERVER_WAYBILL_BYTES,
-  prewarmIntakeOcr,
-} from './server/waybillIntakeService.ts';
+  scanWaybillBuffer,
+  MAX_SCANCORE_BYTES,
+  prewarmScanCore,
+} from './server/scanCore/engine.ts';
 import type {
-  ImageQualityFlag,
-  WaybillCompanyContext,
-} from './src/utils/waybillIntakeEngine.ts';
+  ScanCompanyContext,
+  ScanImageCondition,
+} from './src/scanCore/types.ts';
 import {
   resolveLatestMainStoqwiseApkRelease,
   streamGithubAssetById,
@@ -95,11 +95,10 @@ const ALLOWED_CORS_HEADERS = [
   'X-Api-Key',
   'X-Device-Token',
   'X-Webhook-Token',
-  'X-Waybill-Pass',
-  'X-Waybill-Sha256',
-  'X-Waybill-Quality',
-  'X-Waybill-Network',
-  'X-Waybill-Accuracy',
+  'X-Scan-Condition',
+  'X-Scan-Verify',
+  'X-Scan-Pass',
+  'X-Scan-Bypass-Cache',
 ].join(', ');
 
 function isAllowedCorsOrigin(origin: string): boolean {
@@ -167,87 +166,33 @@ function handleRouteError(res: Response, err: unknown, fallbackMessage: string) 
 // SEO: ROBOTS.TXT & SITEMAP.XML
 // ==========================================
 
-app.get('/robots.txt', (req: Request, res: Response) => {
-  const host = req.get('host') || 'stoqwise.com.ng';
-  const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-  const isLocal = host.includes('localhost') || host.includes('127.0.0.1');
-  const sitemapUrl = isLocal ? `${protocol}://${host}/sitemap.xml` : 'https://stoqwise.com.ng/sitemap.xml';
-  const robots = `# STOQWISE Logistics & Transport Network Robots Configuration
-User-agent: *
-Allow: /
-Allow: /register
-Allow: /portal
-Allow: /gateway
-Allow: /gateway/docs
-Allow: /gateway/download
-Allow: /terms
-Allow: /privacy
-Allow: /sitemap.xml
-Disallow: /api/
-Disallow: /dashboard
-Disallow: /admin
-Disallow: /auth
+function resolveStaticSeoFile(filename: 'robots.txt' | 'sitemap.xml'): string | null {
+  const candidates = [
+    path.resolve(__dirname, 'public', filename),
+    path.resolve(__dirname, 'dist', filename),
+  ];
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) return filePath;
+  }
+  return null;
+}
 
-Sitemap: ${sitemapUrl}
-`;
-  res.type('text/plain');
-  res.send(robots);
+app.get('/robots.txt', (_req: Request, res: Response) => {
+  const filePath = resolveStaticSeoFile('robots.txt');
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  if (filePath) {
+    return res.sendFile(filePath);
+  }
+  return res.status(404).send('robots.txt not found');
 });
 
-app.get('/sitemap.xml', (req: Request, res: Response) => {
-  const host = req.get('host') || 'stoqwise.com.ng';
-  const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-  const isLocal = host.includes('localhost') || host.includes('127.0.0.1');
-  const baseUrl = isLocal ? `${protocol}://${host}` : 'https://stoqwise.com.ng';
-  const today = '2026-12-18';
-
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>${baseUrl}/</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>${baseUrl}/portal</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>${baseUrl}/gateway</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>${baseUrl}/gateway/docs</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>${baseUrl}/gateway/download</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>${baseUrl}/terms</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>${baseUrl}/privacy</loc>
-    <lastmod>${today}</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-</urlset>`;
-  res.type('application/xml');
-  res.send(xml);
+app.get('/sitemap.xml', (_req: Request, res: Response) => {
+  const filePath = resolveStaticSeoFile('sitemap.xml');
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  if (filePath) {
+    return res.sendFile(filePath);
+  }
+  return res.status(404).send('sitemap.xml not found');
 });
 
 // Auth Middleware: Extracts x-user-id / x-company-id headers and verifies against Cloud SQL
@@ -273,6 +218,69 @@ async function requireAuth(req: Request, res: Response, next: NextFunction) {
     (req as any).company = companyAuth?.company;
     (req as any).subscription = companyAuth?.subscription;
     next();
+  } catch (err) {
+    return handleRouteError(res, err, 'Unable to verify authentication session.');
+  }
+}
+
+// Scanner Auth Middleware: Verifies Firebase ID Bearer token when provided,
+// otherwise verifies the existing STOQWISE Cloud SQL session via requireAuth.
+async function requireScanAuth(req: Request, res: Response, next: NextFunction) {
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  if (!authHeader) {
+    return requireAuth(req, res, next);
+  }
+
+  if (!authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Invalid authentication header format. Please log in again.' });
+  }
+
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) {
+    return res.status(401).json({ error: 'Authentication required. Please log in.' });
+  }
+
+  let decoded: Awaited<ReturnType<typeof adminAuth.verifyIdToken>>;
+  try {
+    decoded = await adminAuth.verifyIdToken(idToken);
+  } catch {
+    return res.status(401).json({ error: 'Your session has expired or is invalid. Please log in again.' });
+  }
+
+  const verifiedEmail = (decoded.email || '').trim().toLowerCase();
+  const headerUserId = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
+  const headerCompanyId = typeof req.headers['x-company-id'] === 'string' ? req.headers['x-company-id'].trim() : '';
+
+  try {
+    let user: User | undefined;
+    if (headerUserId && headerCompanyId) {
+      user = await stoqwiseDb.getUserById(headerUserId);
+      if (!user || user.companyId !== headerCompanyId || user.status === 'inactive') {
+        return res.status(401).json({ error: 'Invalid or inactive session. Please log in again.' });
+      }
+      if (verifiedEmail && user.email.trim().toLowerCase() !== verifiedEmail) {
+        return res.status(401).json({ error: 'Authentication account mismatch. Please log in again.' });
+      }
+    } else if (verifiedEmail) {
+      user = await stoqwiseDb.getUserByEmail(verifiedEmail);
+      if (!user || user.status === 'inactive') {
+        return res.status(401).json({ error: 'No active STOQWISE account matches this session.' });
+      }
+    } else {
+      return res.status(401).json({ error: 'Authentication required. Please log in.' });
+    }
+
+    const companyAuth = await stoqwiseDb.getCompanyAndSubscription(user.companyId);
+    if (!companyAuth?.company) {
+      return res.status(401).json({ error: 'Associated company account not found.' });
+    }
+
+    (req as any).user = user;
+    (req as any).companyId = user.companyId;
+    (req as any).company = companyAuth.company;
+    (req as any).subscription = companyAuth.subscription;
+    (req as any).firebaseUid = decoded.uid;
+    return next();
   } catch (err) {
     return handleRouteError(res, err, 'Unable to verify authentication session.');
   }
@@ -1707,14 +1715,14 @@ async function runIdempotentConsignmentCreate(
 }
 
 // ==========================================
-// WAYBILL GALLERY SCANNER (AI + OCR INTAKE)
+// WAYBILL SCANNER (STOQWISE SCANCORE V2)
 // ==========================================
 
 const WAYBILL_CONTEXT_TTL_MS = 5 * 60 * 1000;
 const WAYBILL_CONTEXT_MAX_ENTRIES = 500;
-const waybillCompanyContextCache = new Map<string, { expiresAt: number; ctx: WaybillCompanyContext }>();
+const waybillCompanyContextCache = new Map<string, { expiresAt: number; ctx: ScanCompanyContext }>();
 
-async function getWaybillCompanyContext(company: Company): Promise<WaybillCompanyContext> {
+async function getWaybillCompanyContext(company: Company): Promise<ScanCompanyContext> {
   const now = Date.now();
   const cached = waybillCompanyContextCache.get(company.id);
   if (cached && cached.expiresAt > now) {
@@ -1747,7 +1755,7 @@ async function getWaybillCompanyContext(company: Company): Promise<WaybillCompan
     addCity(branch.name);
   }
 
-  const ctx: WaybillCompanyContext = {
+  const ctx: ScanCompanyContext = {
     companyName: company.name?.trim() || undefined,
     companyPhones: Array.from(phoneSet),
     branchCities: Array.from(citySet),
@@ -1761,15 +1769,22 @@ async function getWaybillCompanyContext(company: Company): Promise<WaybillCompan
   return ctx;
 }
 
-const VALID_WAYBILL_QUALITY_FLAGS = new Set<ImageQualityFlag>(['ok', 'dim', 'soft', 'low_contrast']);
+const VALID_SCAN_CONDITIONS = new Set<ScanImageCondition>([
+  'clear',
+  'dim',
+  'shadowed',
+  'blurry',
+  'low_contrast',
+  'noisy',
+]);
 
 app.post(
-  '/api/waybill-intake/extract',
-  requireAuth,
+  '/api/waybill-scan/v2',
+  requireScanAuth,
   requireActiveSubscription,
   express.raw({
     type: ['image/*', 'application/octet-stream'],
-    limit: MAX_SERVER_WAYBILL_BYTES,
+    limit: MAX_SCANCORE_BYTES,
   }),
   async (req: Request, res: Response) => {
     try {
@@ -1785,21 +1800,25 @@ app.post(
       }
 
       const imageBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-      const headerMime = typeof req.headers['content-type'] === 'string' ? req.headers['content-type'].split(';')[0].trim() : undefined;
-      const rawAccuracy = String(req.headers['x-waybill-accuracy'] || '').trim().toLowerCase();
-      const accuracyMode: 'balanced' | 'deep' = rawAccuracy === 'deep' ? 'deep' : 'balanced';
-      const rawQuality = String(req.headers['x-waybill-quality'] || '').trim().toLowerCase() as ImageQualityFlag;
-      const qualityFlag: ImageQualityFlag = VALID_WAYBILL_QUALITY_FLAGS.has(rawQuality) ? rawQuality : 'ok';
-      const isRotatedPass = String(req.headers['x-waybill-pass'] || '').trim().toLowerCase() === 'rotated';
+      const headerMime =
+        typeof req.headers['content-type'] === 'string'
+          ? req.headers['content-type'].split(';')[0].trim()
+          : undefined;
+      const rawCond = String(req.headers['x-scan-condition'] || '').trim().toLowerCase() as ScanImageCondition;
+      const imageCondition: ScanImageCondition = VALID_SCAN_CONDITIONS.has(rawCond) ? rawCond : 'clear';
+      const forceVerify = String(req.headers['x-scan-verify'] || '').trim() === '1';
+      const isRotatedPass = String(req.headers['x-scan-pass'] || '').trim().toLowerCase() === 'rotated';
+      const bypassCache = String(req.headers['x-scan-bypass-cache'] || '').trim() === '1';
       const companyContext = await getWaybillCompanyContext(company);
 
-      const result = await extractWaybillFromBuffer({
+      const result = await scanWaybillBuffer({
         companyId: user.companyId,
         imageBuffer,
         headerMimeType: headerMime,
-        accuracyMode,
-        qualityFlag,
+        imageCondition,
+        forceVerify,
         isRotatedPass,
+        bypassCache,
         companyContext,
       });
 
@@ -1815,13 +1834,13 @@ app.post(
           action: 'AI_WAYBILL_SCANNED',
           entityType: 'CONSIGNMENT',
           entityId: user.companyId,
-          details: `Waybill intake extracted (${result.payload.mode}, conf=${result.payload.confidence}, deep=${Boolean(result.payload.deepVerified)}, ocrAssisted=${Boolean(result.payload.ocrAssisted)}, fields=${result.payload.populatedCount}, cached=${result.payload.cached}, aiMs=${result.payload.aiMs ?? 0}, ocrMs=${result.payload.ocrMs ?? 0})`,
+          details: `ScanCore v2 (${result.payload.model}, passes=${result.payload.passesCompleted}, verified=${result.payload.verified}, ocr=${result.payload.ocrUsed}, conf=${result.payload.confidence}, fields=${result.payload.populatedCount}, conflicts=${result.payload.conflictsCount}, cached=${result.payload.cached}, aiMs=${result.payload.aiMs}, ocrMs=${result.payload.ocrMs ?? 0})`,
         })
         .catch(() => {});
 
       return res.json(result.payload);
     } catch (err) {
-      return handleRouteError(res, err, 'Failed to process waybill photograph.');
+      return handleRouteError(res, err, 'Failed to scan waybill photograph.');
     }
   }
 );
@@ -3864,7 +3883,7 @@ app.all('/api/*', (_req: Request, res: Response) => {
 });
 
 async function startServer() {
-  app.use('/admin', (_req: Request, res: Response, next: NextFunction) => {
+  app.use(['/admin', '/dashboard', '/auth'], (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     next();
   });
@@ -3917,7 +3936,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`STOQWISE Server listening on port ${PORT}`);
-    prewarmIntakeOcr();
+    prewarmScanCore();
   });
 
   // Background sweep for Automate leases, SMS queues, expired Gateway leases, and pending webhook retries (every 60s)

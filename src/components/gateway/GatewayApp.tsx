@@ -115,6 +115,40 @@ export const GatewayApp: React.FC = () => {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const seoMap: Partial<Record<GatewayRoute, { path: string; title: string; description: string }>> = {
+      home: {
+        path: '/gateway',
+        title: 'STOQWISE SMS Gateway – Android SIM Messaging API',
+        description:
+          'Turn your Android phone into a reliable SMS gateway with REST APIs, webhooks, and live delivery tracking on STOQWISE.',
+      },
+      docs: {
+        path: '/gateway/docs',
+        title: 'SMS Gateway API Docs – STOQWISE',
+        description:
+          'Developer documentation for the STOQWISE SMS Gateway REST API, authentication keys, webhooks, and Android device pairing.',
+      },
+      download: {
+        path: '/gateway/download',
+        title: 'Download SMS Gateway APK – STOQWISE',
+        description:
+          'Download the official STOQWISE Android SMS Gateway app to connect your SIM card for automated parcel and alert messaging.',
+      },
+    };
+    const meta = seoMap[route];
+    if (!meta) return;
+    const canonicalHref = `https://stoqwise.com.ng${meta.path}`;
+    document.title = meta.title;
+    const canonicalEl = document.querySelector('link[rel="canonical"]');
+    if (canonicalEl) canonicalEl.setAttribute('href', canonicalHref);
+    const ogUrlEl = document.querySelector('meta[property="og:url"]');
+    if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalHref);
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) descEl.setAttribute('content', meta.description);
+  }, [route]);
+
   const syncAccountFromFirebase = useCallback(async (user: FirebaseUser, explicitName?: string) => {
     const idToken = await user.getIdToken(true);
     const res = await fetch('/api/gateway/auth/sync', {

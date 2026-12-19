@@ -145,9 +145,9 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
         parcelCount: Math.max(consignment.collectedCount, Math.floor(parcelCount)),
         vehicleNumber: vehicleNumber.trim().toUpperCase(),
         waybillPaymentStatus: waybillPaymentStatus || null,
-        waybillPrice: waybillPaymentStatus && waybillPrice.trim() ? Number(waybillPrice) : null,
+        waybillPrice: waybillPaymentStatus === 'not_paid' && waybillPrice.trim() ? Number(waybillPrice) : null,
         storekeepingPaymentStatus: storekeepingPaymentStatus || null,
-        storekeepingPrice: storekeepingPaymentStatus && storekeepingPrice.trim() ? Number(storekeepingPrice) : null,
+        storekeepingPrice: storekeepingPaymentStatus === 'not_paid' && storekeepingPrice.trim() ? Number(storekeepingPrice) : null,
       });
 
       if (!res || !res.success) {
@@ -612,7 +612,12 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setWaybillPaymentStatus(waybillPaymentStatus === 'paid' ? '' : 'paid');
+                          if (waybillPaymentStatus === 'paid') {
+                            setWaybillPaymentStatus('');
+                          } else {
+                            setWaybillPaymentStatus('paid');
+                            setWaybillPrice('');
+                          }
                         }}
                         className={`py-2 px-2 rounded-lg font-semibold text-xs transition-colors cursor-pointer ${
                           waybillPaymentStatus === 'paid'
@@ -636,7 +641,7 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
                         NOT PAID
                       </button>
                     </div>
-                    {(waybillPaymentStatus === 'paid' || waybillPaymentStatus === 'not_paid') && (
+                    {waybillPaymentStatus === 'not_paid' && (
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5C6F91] font-bold">₦</span>
                         <input
@@ -644,7 +649,7 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
                           min={0}
                           value={waybillPrice}
                           onChange={(e) => setWaybillPrice(e.target.value)}
-                          placeholder={waybillPaymentStatus === 'paid' ? 'Paid amount (optional)' : 'Amount'}
+                          placeholder="Amount due"
                           className="w-full pl-7 pr-3 py-2 min-h-[40px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-xs font-semibold tabular-nums text-[#101C36] placeholder:text-[#5C6F91] focus:bg-white focus:border-[#2457D6] focus:outline-none"
                         />
                       </div>
@@ -672,7 +677,12 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setStorekeepingPaymentStatus(storekeepingPaymentStatus === 'paid' ? '' : 'paid');
+                          if (storekeepingPaymentStatus === 'paid') {
+                            setStorekeepingPaymentStatus('');
+                          } else {
+                            setStorekeepingPaymentStatus('paid');
+                            setStorekeepingPrice('');
+                          }
                         }}
                         className={`py-2 px-2 rounded-lg font-semibold text-xs transition-colors cursor-pointer ${
                           storekeepingPaymentStatus === 'paid'
@@ -696,7 +706,7 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
                         NOT PAID
                       </button>
                     </div>
-                    {(storekeepingPaymentStatus === 'paid' || storekeepingPaymentStatus === 'not_paid') && (
+                    {storekeepingPaymentStatus === 'not_paid' && (
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5C6F91] font-bold">₦</span>
                         <input
@@ -704,7 +714,7 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
                           min={0}
                           value={storekeepingPrice}
                           onChange={(e) => setStorekeepingPrice(e.target.value)}
-                          placeholder={storekeepingPaymentStatus === 'paid' ? 'Paid amount (optional)' : 'Amount'}
+                          placeholder="Amount due"
                           className="w-full pl-7 pr-3 py-2 min-h-[40px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-xs font-semibold tabular-nums text-[#101C36] placeholder:text-[#5C6F91] focus:bg-white focus:border-[#2457D6] focus:outline-none"
                         />
                       </div>
