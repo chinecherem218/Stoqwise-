@@ -27,6 +27,7 @@ import { NotificationsView } from './components/NotificationsView';
 import { Footer } from './components/Footer';
 import { TermsOfServiceView } from './components/TermsOfServiceView';
 import { PrivacyPolicyView } from './components/PrivacyPolicyView';
+import { AboutUsView } from './components/AboutUsView';
 import { PolicyUpdateModal } from './components/PolicyUpdateModal';
 import { ModalPortal } from './components/ModalPortal';
 import { SubscriptionView } from './components/SubscriptionView';
@@ -96,8 +97,8 @@ const MainLayout: React.FC = () => {
     return 'login';
   });
 
-  // Public Legal Documentation Viewing Mode (terms / privacy)
-  const [activeLegalDoc, setActiveLegalDoc] = useState<'terms' | 'privacy' | null>(null);
+  // Public Documentation Viewing Mode (terms / privacy / about)
+  const [activeLegalDoc, setActiveLegalDoc] = useState<'terms' | 'privacy' | 'about' | null>(null);
   const [legalReturnToRegister, setLegalReturnToRegister] = useState(false);
 
   // Policy Acceptance State for authenticated users
@@ -115,10 +116,12 @@ const MainLayout: React.FC = () => {
       const search = window.location.search;
       const params = new URLSearchParams(search);
 
-      if (pathname === '/terms' || params.has('terms')) {
+      if (pathname === '/terms' || pathname === '/terms/' || params.has('terms')) {
         setActiveLegalDoc('terms');
-      } else if (pathname === '/privacy' || params.has('privacy')) {
+      } else if (pathname === '/privacy' || pathname === '/privacy/' || params.has('privacy')) {
         setActiveLegalDoc('privacy');
+      } else if (pathname === '/about' || pathname === '/about/' || params.has('about')) {
+        setActiveLegalDoc('about');
       }
 
       const refFromUrl = (params.get('ref') || '').trim().toUpperCase();
@@ -268,6 +271,11 @@ const MainLayout: React.FC = () => {
   // 2. Public Privacy Policy View (No login required)
   if (activeLegalDoc === 'privacy') {
     return <PrivacyPolicyView onBack={handleBackFromLegal} />;
+  }
+
+  // 3. Public Official About Us View (No login required)
+  if (activeLegalDoc === 'about') {
+    return <AboutUsView onBack={handleBackFromLegal} />;
   }
 
   // Standalone Customer Waybill Portal (Accessible by public/customers without logging in)

@@ -55,6 +55,7 @@ export default defineConfig(() => {
             /^\/\.well-known\//,
             /^\/robots\.txt$/,
             /^\/sitemap\.xml$/,
+            /^\/llms\.txt$/,
             /\.apk$/i,
           ],
           runtimeCaching: [

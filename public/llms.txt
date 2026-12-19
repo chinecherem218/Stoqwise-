@@ -1,0 +1,64 @@
+# STOQWISE
+
+> Simplifying Parcel Management. Connecting Transport Operations.
+
+STOQWISE is a Nigerian logistics technology platform designed to simplify parcel management, digital storekeeping, and consignment record management for transport companies, logistics operators, and transportation networks.
+
+## Official Company Information
+
+- **Brand Name:** STOQWISE
+- **Founder:** Okoro Chinecherem Wisdom
+- **Country of Origin:** Nigeria
+- **Industry:** Logistics Technology
+- **Sector:** Transportation and Parcel Management
+- **Product Category:** Parcel Management and Digital Storekeeping Software
+- **Official Website:** https://stoqwise.com.ng
+- **Customer Support & Complaints:** stoqwise@gmail.com
+- **General Enquiries:** stoqgroups@gmail.com
+
+## Overview & Mission
+
+- **Mission:** To simplify parcel management through accessible digital technology, helping transportation businesses improve organization, record accessibility, and operational efficiency.
+- **Vision:** To contribute to a more digitally organized transportation and logistics ecosystem where parcel information is accessible, storekeeping operations are simplified, and businesses can manage consignments more efficiently across Nigeria and beyond.
+- **Origins:** Founded by Okoro Chinecherem Wisdom in Nigeria to replace manual paper waybills, handwritten registers, slow record searches, and disconnected customer communication with practical, easy-to-operate software.
+
+## Core Operational Workflow
+
+1. **Parcel Registration:** Register incoming parcels digitally with sender/receiver details, description, destination, vehicle identification, storage location, and supporting photographs.
+2. **Digital Waybill Identification:** Assign unique waybill identification codes while supporting recognition of legacy waybill references.
+3. **Parcel Storage Management:** Organize consignments by storage location for fast retrieval and reduced confusion.
+4. **World Search:** Retrieve parcel records centrally using complete waybill identification codes across supported company operations without exposing private customer data.
+5. **Parcel Collection and Dispatch:** Track which parcels remain in storage and which have been collected or dispatched.
+6. **Customer Communication:** Notify recipients when consignments arrive and are ready for collection, including via the Android SMS Gateway component.
+
+## Key Features
+
+- Digital Parcel Registration & Waybill Management
+- Assisted Waybill Scanning (when online)
+- World Search by complete waybill code
+- Storage Location Management & Parcel Photography
+- Branch and Department Management
+- Company-Specific Customer Portal
+- Arrival Notifications & Android SMS Gateway Integration
+- Digital Collection Records & Mobile-Friendly Experience
+
+## Who STOQWISE Serves
+
+- Intercity transport companies
+- Regional transportation businesses
+- Logistics operators and transport terminal operators
+- Parcel reception and collection centres
+- Storekeepers and parcel management personnel
+- Multi-branch transportation businesses
+
+## Official Public Pages
+
+- [Home](https://stoqwise.com.ng/): Main STOQWISE platform landing and sign-in page
+- [About STOQWISE](https://stoqwise.com.ng/about): Official company profile, origins, workflow, features, mission, vision, and founder information
+- [Register Company](https://stoqwise.com.ng/register): Onboard a transport company onto STOQWISE
+- [Customer Portal](https://stoqwise.com.ng/portal): Company-specific parcel lookup and pre-registration portal
+- [SMS Gateway](https://stoqwise.com.ng/gateway): Android SMS Gateway overview
+- [SMS Gateway Docs](https://stoqwise.com.ng/gateway/docs): Gateway integration documentation
+- [SMS Gateway Download](https://stoqwise.com.ng/gateway/download): Android SMS Gateway download page
+- [Terms of Service](https://stoqwise.com.ng/terms): Legal agreement and terms
+- [Privacy Policy](https://stoqwise.com.ng/privacy): NDPA 2023 aligned privacy notice

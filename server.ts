@@ -166,7 +166,7 @@ function handleRouteError(res: Response, err: unknown, fallbackMessage: string) 
 // SEO: ROBOTS.TXT & SITEMAP.XML
 // ==========================================
 
-function resolveStaticSeoFile(filename: 'robots.txt' | 'sitemap.xml'): string | null {
+function resolveStaticSeoFile(filename: 'robots.txt' | 'sitemap.xml' | 'llms.txt'): string | null {
   const candidates = [
     path.resolve(__dirname, 'public', filename),
     path.resolve(__dirname, 'dist', filename),
@@ -193,6 +193,15 @@ app.get('/sitemap.xml', (_req: Request, res: Response) => {
     return res.sendFile(filePath);
   }
   return res.status(404).send('sitemap.xml not found');
+});
+
+app.get('/llms.txt', (_req: Request, res: Response) => {
+  const filePath = resolveStaticSeoFile('llms.txt');
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  if (filePath) {
+    return res.sendFile(filePath);
+  }
+  return res.status(404).send('llms.txt not found');
 });
 
 // Auth Middleware: Extracts x-user-id / x-company-id headers and verifies against Cloud SQL

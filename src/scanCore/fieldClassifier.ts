@@ -73,54 +73,7 @@ const AMBIGUOUS_PERSONAL_LOCATIONS = new Set([
   'orlu', 'oron', 'ota', 'oyo', 'sapele', 'taiwo', 'tombia', 'uyo', 'vi', 'woji', 'yola', 'zaria',
 ]);
 
-const LOCATION_CANONICAL: Record<string, string> = {
-  ph: 'Port Harcourt',
-  phc: 'Port Harcourt',
-  'p/h': 'Port Harcourt',
-  'p.h': 'Port Harcourt',
-  'p.h.c': 'Port Harcourt',
-  'p/harcourt': 'Port Harcourt',
-  portharcourt: 'Port Harcourt',
-  'port-harcourt': 'Port Harcourt',
-  'port harcourt': 'Port Harcourt',
-  abj: 'Abuja',
-  fct: 'Abuja',
-  'fct abuja': 'Abuja',
-  lag: 'Lagos',
-  ib: 'Ibadan',
-  ibd: 'Ibadan',
-  kd: 'Kaduna',
-  kdn: 'Kaduna',
-  kn: 'Kano',
-  owr: 'Owerri',
-  abk: 'Abakaliki',
-  benin: 'Benin City',
-  'benin-city': 'Benin City',
-  'onisha': 'Onitsha',
-  'onitcha': 'Onitsha',
-  'onitsa': 'Onitsha',
-  'oweri': 'Owerri',
-  'calaba': 'Calabar',
-  'warry': 'Warri',
-  'oshogbo': 'Osogbo',
-  'shagamu': 'Sagamu',
-  'somolu': 'Shomolu',
-  'mazamaza': 'Maza-Maza',
-  'maza maza': 'Maza-Maza',
-  'iworoad': 'Iwo Road',
-  'mile2': 'Mile 2',
-  'mile12': 'Mile 12',
-  'deidei': 'Dei-Dei',
-  'dline': 'D-Line',
-  'tradefair': 'Trade Fair',
-  'headbridge': 'Head Bridge',
-  'u/iweka': 'Upper Iweka',
-  'wuse ii': 'Wuse 2',
-  'garki ii': 'Garki 2',
-  'ado ekiti': 'Ado-Ekiti',
-  'ijebu ode': 'Ijebu-Ode',
-  'ile ife': 'Ile-Ife',
-};
+// Literal-copy policy: do NOT silently rewrite spellings or expand abbreviations written on the waybill.
 
 const UPPER_TOKENS = new Set([
   'FCT', 'GRA', 'LGA', 'CBD', 'NNPC', 'CBN', 'PH', 'PHC', 'TV', 'LED', 'LCD', 'AC', 'POS',
@@ -476,14 +429,12 @@ export function classifyLocation(raw: unknown): string {
     .trim();
   if (!cleaned || cleaned.length < 2 || /^\d+$/.test(cleaned.replace(/\s/g, ''))) return '';
   if (/^(n\/a|na|none|nil|null|unknown|-+)$/i.test(cleaned)) return '';
-  const low = cleaned.toLowerCase();
-  if (LOCATION_CANONICAL[low]) return LOCATION_CANONICAL[low];
   if (cleaned.includes(',')) {
     return cleaned
       .split(',')
       .map((seg) => seg.replace(/(?<=\s)state$/i, '').trim())
       .filter(Boolean)
-      .map((seg) => LOCATION_CANONICAL[seg.toLowerCase()] || normalizeCaseName(seg))
+      .map((seg) => normalizeCaseName(seg))
       .join(', ');
   }
   return normalizeCaseName(cleaned);

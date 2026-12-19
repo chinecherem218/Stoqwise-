@@ -1,6 +1,9 @@
 # STOQWISE Logistics & Transport Network Robots Configuration
+# Public pages (including /about and /llms.txt) are open to Google Search and AI crawlers.
+
 User-agent: *
 Allow: /
+Allow: /about
 Allow: /register
 Allow: /portal
 Allow: /gateway
@@ -9,6 +12,87 @@ Allow: /gateway/download
 Allow: /terms
 Allow: /privacy
 Allow: /sitemap.xml
+Allow: /llms.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+User-agent: Googlebot
+Allow: /
+Allow: /about
+Allow: /register
+Allow: /portal
+Allow: /gateway
+Allow: /gateway/docs
+Allow: /gateway/download
+Allow: /terms
+Allow: /privacy
+Allow: /sitemap.xml
+Allow: /llms.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+User-agent: Google-Extended
+Allow: /
+Allow: /about
+Allow: /llms.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+User-agent: GPTBot
+Allow: /
+Allow: /about
+Allow: /llms.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+User-agent: OAI-SearchBot
+Allow: /
+Allow: /about
+Allow: /llms.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+User-agent: ChatGPT-User
+Allow: /
+Allow: /about
+Allow: /llms.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+User-agent: ClaudeBot
+Allow: /
+Allow: /about
+Allow: /llms.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+User-agent: PerplexityBot
+Allow: /
+Allow: /about
+Allow: /llms.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /auth
+
+User-agent: Applebot-Extended
+Allow: /
+Allow: /about
+Allow: /llms.txt
 Disallow: /api/
 Disallow: /dashboard
 Disallow: /admin

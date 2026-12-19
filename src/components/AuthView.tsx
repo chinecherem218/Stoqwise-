@@ -225,7 +225,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   useEffect(() => {
     if (typeof window === 'undefined' || mode !== 'register') return;
     const pathname = window.location.pathname.toLowerCase();
-    if (pathname === '/terms' || pathname === '/privacy') return;
+    if (pathname === '/terms' || pathname === '/privacy' || pathname === '/about' || pathname === '/about/') return;
     const cleanRef = referralCode.trim().toUpperCase();
     const desiredPath = cleanRef ? `/register?ref=${encodeURIComponent(cleanRef)}` : '/register';
     const currentFull = `${window.location.pathname}${window.location.search}`;

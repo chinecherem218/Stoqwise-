@@ -111,15 +111,15 @@ function buildCompanyHint(companyContext?: ScanCompanyContext): string {
 function buildConditionNote(condition: ScanImageCondition): string {
   switch (condition) {
     case 'dim':
-      return '\nIMAGE NOTE: Low lighting — inspect faint handwriting and stamps carefully; mark genuinely unreadable fields in uncertainFields.';
+      return '\nIMAGE: Dim lighting. Copy visible characters verbatim; put unreadable fields in uncertainFields.';
     case 'shadowed':
-      return '\nIMAGE NOTE: Uneven shadows across the paper — examine shaded regions carefully for small digits, handwritten names, or ink stamps.';
+      return '\nIMAGE: Shadows present. Copy visible characters in shaded areas verbatim; do not guess.';
     case 'blurry':
-      return '\nIMAGE NOTE: Slightly soft focus — distinguish 0/O/6/8, 1/7/I, 2/Z, 3/8, 5/S, 8/B carefully; flag uncertain digits.';
+      return '\nIMAGE: Soft focus. Copy only digits/letters clearly visible; mark doubtful keys in uncertainFields.';
     case 'low_contrast':
-      return '\nIMAGE NOTE: Faded/low-contrast ink — check carbon-copy and thermal sections closely without guessing missing letters.';
+      return '\nIMAGE: Faded ink. Copy visible characters verbatim without filling in missing letters.';
     case 'noisy':
-      return '\nIMAGE NOTE: Grainy/carbon-copy texture — verify repeated phone digits carefully against background speckles.';
+      return '\nIMAGE: Grainy texture. Copy exact visible digits without guessing.';
     default:
       return '';
   }
@@ -130,16 +130,16 @@ export function buildPrimaryPrompt(
   companyContext?: ScanCompanyContext,
   isRotatedPass = false
 ): string {
-  return `Extract Nigerian logistics waybill fields to JSON. Inspect printed text, handwriting, boxes, margins, and colored stamps. Never invent missing values (use "" or 1).
-- senderName/receiverName: person or business NAME ONLY. Strip S/R/(S)/(R)/S/N:(name)/S/Name/R/Name/Sdr/Rcvr/From/To (keep initials like S. Okonkwo). No city, phone, or transport company name.
-- senderPhone/receiverPhone/driverPhone: 11-digit NG numbers (080/081/070/090/091..., +234->0...). Strip S/P, R/P, Tel, MTN. Ignore company header/hotline/customer-care numbers (list in detectedHeaderPhones). Check 0/6/8/9, 3/8, 5/8, 1/7 smudges.
-- originLocation/destinationLocation: full city, state, market, park, or street address. NO person name (e.g. "John Okoro, Lagos" -> receiverName="John Okoro", destinationLocation="Lagos"). Standard NG spelling (Onitsha, Port Harcourt, Abuja).
-- parcelDescription: goods, quantities, and units ONLY. NO city, state, park, address, or person name (e.g. "Electronics, Lagos" -> desc="Electronics", dest="Lagos"; "2 cartons shoes destination Abuja" -> desc="2 cartons shoes", dest="Abuja").
-- outerPackageCount: total outer bags/cartons/boxes/crates (never multiply inner pcs like "1 carton (24 pcs)" -> 1).
-- driverName/driverPhone/vehicleNumber: only if explicitly written on the slip.
-- Payment stamps (green, blue, red, black + tick boxes): keep waybill/freight and storekeeping/storage STRICTLY separate. Emit paymentStamps only when stamps exist. PAID/SETTLED/CLEARED/P.I.F => status="paid", amount="". UNPAID/NOT PAID/TO PAY/POD/COD/OWING/DUE => status="not_paid". Printed amount ALONE (e.g. "N2000") => status="not_paid", digits only. Absent => "unmarked", "".
-- orientationDegreesCW: 0 if upright, else clockwise 90/180/270 to make upright.${isRotatedPass ? ' Already rotated upright.' : ''}
-- uncertainFields: field keys that are faint, smudged, or ambiguous.${buildConditionNote(condition)}${buildCompanyHint(companyContext)}`;
+  return `LITERAL WAYBILL TRANSCRIBER. Return JSON by COPYING text EXACTLY as printed or handwritten, character for character. Do NOT interpret, guess, autocorrect, rewrite, expand, or standardize spellings or names. Use "" if absent or unreadable.
+- senderName / receiverName: Copy EXACT name written after S, (S), S/N (when followed by a name), Sender, From OR R, (R), Receiver, Reciever, To. Keep initials verbatim (e.g. "S. Okonkwo"). Exclude only the label itself, phone numbers, cities, and transport company header names.
+- senderPhone / receiverPhone / driverPhone: Copy EXACT digits written. Strip label (S/P, R/P, Tel, Phone). Convert leading +234 to 0 only. Ignore company header/hotline/care numbers (list those in detectedHeaderPhones).
+- originLocation / destinationLocation: Copy EXACT origin and destination/delivery text written. Do NOT include a person's name (if "John Okoro, Lagos" appears under To, put "John Okoro" in receiverName and "Lagos" in destinationLocation).
+- parcelDescription: Copy EXACT goods/items/quantities text written. Do NOT include city, state, park, address, or person name.
+- outerPackageCount: Outer package count integer only (never multiply inner counts like "1 carton (24 pcs)" -> 1; default 1 if unstated).
+- driverName / driverPhone / vehicleNumber: Copy verbatim only if explicitly written on the slip.
+- Payment & stamps (waybill/freight vs storekeeping strictly separate): Emit paymentStamps only when stamps exist. Explicit PAID/SETTLED/CLEARED/P.I.F => status="paid", amount="". Explicit UNPAID/NOT PAID/TO PAY/POD/COD/OWING/DUE => status="not_paid". Amount printed alone (e.g. "N2000") => status="not_paid", copy exact digits. Absent => "unmarked", "".
+- orientationDegreesCW: 0 upright, else 90/180/270 clockwise to make upright.${isRotatedPass ? ' Already rotated upright.' : ''}
+- uncertainFields: field keys genuinely illegible or smudged.${buildConditionNote(condition)}${buildCompanyHint(companyContext)}`;
 }
 
 export function buildVerificationPrompt(
@@ -153,9 +153,9 @@ export function buildVerificationPrompt(
     ? `\nCONFLICTS:\n${conflicts.map((c) => `- ${c.field}: pass1="${c.geminiValue}" vs OCR="${c.ocrValue}"`).join('\n')}`
     : '';
   const ocrLine = ocr?.ok && ocr.text
-    ? `\nOCR REF (trust pixels FIRST):\n${ocr.text.slice(0, 900)}`
+    ? `\nOCR REF (image pixels win):\n${ocr.text.slice(0, 900)}`
     : '';
-  return `Audit & correct this Nigerian waybill reading pixel-by-pixel (${reasons.join(', ')}).
+  return `RE-READ pixels VERBATIM (${reasons.join(', ')}). Copy exact characters written — do NOT interpret, guess, or autocorrect.
 Pass1: ${JSON.stringify({
     s: draft.senderName,
     sp: draft.senderPhone,
@@ -171,7 +171,7 @@ Pass1: ${JSON.stringify({
     wb: `${draft.waybillPaymentStatus || 'unmarked'}:${draft.waybillPrice}`,
     sk: `${draft.storekeepingPaymentStatus || 'unmarked'}:${draft.storekeepingPrice}`,
   })}${conflictLines}${ocrLine}
-Verify every phone digit (0/6/8/9, 3/8, 5/8, 1/7), S/R name boundaries (no cities in names/desc, no names in locations), colored PAID/UNPAID stamps (waybill vs storekeeping separate; printed amount alone = not_paid; paid => amount=""), and outer package count. Return corrected JSON; flag genuinely doubtful keys in uncertainFields.${buildCompanyHint(companyContext)}`;
+Verify every digit and letter strictly against the image pixels. Keep S/R names free of cities, locations free of names, description free of addresses, waybill and storekeeping stamps separate (PAID => amount=""; printed amount alone => not_paid). Return corrected literal JSON; mark genuinely illegible keys in uncertainFields.${buildCompanyHint(companyContext)}`;
 }
 
 export interface GeminiCallSuccess {

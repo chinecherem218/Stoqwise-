@@ -143,6 +143,10 @@ export const Footer: React.FC<FooterProps> = ({ className = '' }) => {
               Privacy Policy
             </a>
             <span className="text-slate-600">·</span>
+            <a href="/about" className="text-slate-300 hover:text-white hover:underline transition-colors">
+              About Us
+            </a>
+            <span className="text-slate-600">·</span>
             <span>Unique Waybill Code Guarantee</span>
           </div>
         </div>
