@@ -128,7 +128,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
                 <li>Parcel intake, dispatch, arrival, collection, storage location tracking, damaged-parcel logging, and optional parcel/damage photo attachments.</li>
                 <li>Waybill Price and Storekeeping Price recording and payment-status tracking (Paid / Not Paid).</li>
                 <li>Driver and vehicle fleet management, storekeeper desk tools, PDF waybill receipt generation, and Excel/spreadsheet exports.</li>
-                <li>World Search (exact waybill code lookup across the network) and the Customer Self-Service Waybill Portal.</li>
+                <li>World Search (exact complete waybill code lookup across STOQWISE&apos;s participating network, not restricted to a single branch) and the Customer Self-Service Registration Portal (which allows customers to submit parcel details ahead of time, subject to physical handling and confirmation by transport company staff).</li>
                 <li>Optional gallery-based AI and OCR waybill scanning to pre-fill registration forms.</li>
                 <li>Optional automated SMS notification integration via a company-operated Android SMS gateway, plus manual WhatsApp message link generation (which opens the user&apos;s WhatsApp client rather than sending automatically).</li>
                 <li>Offline-capable Progressive Web App (PWA) caching and offline parcel registration queuing that syncs automatically once connectivity returns.</li>
@@ -189,7 +189,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">6. Android Application &amp; PWA Distribution</h2>
               <p>
-                Users may install STOQWISE as a Progressive Web App from their browser or download the official main STOQWISE Android APK directly via the <strong>Install STOQWISE</strong> button, which retrieves the latest published release asset through our server from GitHub Releases. Only install STOQWISE from official STOQWISE channels. You are responsible for keeping your device operating system secure and enabling installation from your browser only when installing verified releases.
+                Users may install STOQWISE as a Progressive Web App from their browser or download the official STOQWISE Android application via the <strong>Install STOQWISE</strong> button provided through official STOQWISE channels. Only install STOQWISE from official STOQWISE channels. You are responsible for keeping your device operating system secure and enabling installation only when installing verified official releases.
               </p>
             </section>
 
@@ -217,7 +217,10 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">8. Referral Partner Program</h2>
               <p>
-                Registered accounts may optionally share a referral code or link to introduce new transport companies to STOQWISE. Commissions (30% by default, subject to platform configuration) apply only to verified, approved qualifying subscription payments and are processed manually to the bank payout account saved by the referrer. Self-referrals, fabricated accounts, or abusive sign-ups are void and may result in forfeiture of pending commissions.
+                Registered accounts may optionally share a referral code or link to introduce new transport companies to STOQWISE. Applicable commissions (currently 30% by default, subject to platform configuration) apply only to verified, approved qualifying subscription payments and are processed manually to the bank payout account saved by the referrer. Referral commission percentages are not permanently guaranteed and may change over time. Self-referrals, fabricated accounts, or abusive sign-ups are void and may result in forfeiture of pending commissions.
+              </p>
+              <p className="font-medium text-[#101C36] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl p-3.5">
+                STOQWISE reserves the right to modify, adjust, suspend or discontinue its referral programme at any time, including changing referral commission percentages, eligibility requirements, reward structures and other programme conditions, subject to applicable law. Any changes will be communicated through appropriate official channels.
               </p>
             </section>
 
@@ -237,7 +240,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">10. Offline Mode, Backups &amp; Service Availability</h2>
               <p>
-                We strive to keep STOQWISE reliable, but uninterrupted operation cannot be guaranteed due to internet outages, maintenance, or third-party infrastructure issues (including hosting, Firebase, Google Gemini, GitHub, and mobile telecom carriers). Offline queued actions are stored in your device&apos;s browser storage until synced; clearing browser data before syncing may erase unsynced drafts. Companies should export periodic backups of critical records using the built-in Excel export feature.
+                We strive to keep STOQWISE reliable, but uninterrupted operation cannot be guaranteed due to internet outages, maintenance, or third-party infrastructure issues (including hosting, Firebase, Google Gemini, and mobile telecom carriers). Offline queued actions are stored in your device&apos;s browser storage until synced; clearing browser data before syncing may erase unsynced drafts. Companies should export periodic backups of critical records using the built-in Excel export feature.
               </p>
             </section>
 

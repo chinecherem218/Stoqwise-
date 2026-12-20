@@ -167,7 +167,7 @@ export const WorldSearchView: React.FC<WorldSearchViewProps> = ({ onNavigateToBi
             Network World Search
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
-            Verify and identify consignments across registered transport companies by exact, complete Waybill Code.
+            Search for parcels using their complete waybill code across STOQWISE&apos;s participating network rather than being restricted to a single branch.
           </p>
         </div>
         <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 shrink-0">
@@ -184,7 +184,7 @@ export const WorldSearchView: React.FC<WorldSearchViewProps> = ({ onNavigateToBi
               Complete Waybill Code
             </label>
             <p className="text-xs text-slate-500 mb-3">
-              Enter the full 5-digit, 6-digit, or tiered code. Partial codes, names, and phone numbers are excluded for cross-carrier privacy.
+              Always enter the complete waybill code (full 5-digit, 6-digit, or tiered code) for accurate results across participating branches and carriers. Partial codes, names, and phone numbers are excluded for cross-carrier privacy.
             </p>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <div className="relative flex-1">

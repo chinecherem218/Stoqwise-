@@ -258,6 +258,9 @@ export const ReferralPortalView: React.FC = () => {
           <p className="text-xs text-[#9EC0FF] mt-0.5 font-medium tabular-nums">
             ₦{Math.round((monthlyPriceNgn * commissionPercentage) / 100).toLocaleString()} per Monthly (₦{monthlyPriceNgn.toLocaleString()}) · ₦{Math.round((annualPriceNgn * commissionPercentage) / 100).toLocaleString()} per Annual (₦{annualPriceNgn.toLocaleString()})
           </p>
+          <p className="text-[11px] text-slate-300 mt-2 leading-snug">
+            Rates are not permanently guaranteed and may change.
+          </p>
         </div>
       </div>
 
@@ -426,7 +429,7 @@ export const ReferralPortalView: React.FC = () => {
                 className="w-4 h-4 mt-0.5 rounded text-[#2457D6] border-slate-400 cursor-pointer shrink-0"
               />
               <span className="text-xs text-slate-700 leading-relaxed">
-                I confirm my details are accurate and accept the STOQWISE Referral Partner Terms, including manual commission verification and payout tracking.
+                I confirm my details are accurate and accept the STOQWISE Referral Partner Terms, including manual commission verification and payout tracking. I understand that referral commission percentages are not permanently guaranteed and that STOQWISE reserves the right to modify, adjust, suspend or discontinue its referral programme at any time, including changing referral commission percentages, eligibility requirements, reward structures and other programme conditions, subject to applicable law. Any changes will be communicated through appropriate official channels.
               </span>
             </label>
 

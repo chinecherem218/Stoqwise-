@@ -27,7 +27,7 @@ STOQWISE is Nigerian parcel management software designed to simplify parcel regi
 1. **Parcel Registration:** Register incoming parcels digitally with sender/receiver details, description, destination, vehicle identification, storage location, and supporting photographs.
 2. **Digital Waybill Identification:** Assign unique waybill identification codes while supporting recognition of legacy waybill references.
 3. **Parcel Storage Management:** Organize consignments by storage location for fast retrieval and reduced confusion.
-4. **World Search:** Retrieve parcel records centrally using complete waybill identification codes across supported company operations without exposing private customer data.
+4. **World Search:** Search for parcels using their complete waybill code across STOQWISE's participating network rather than being restricted to one particular branch. Enter the complete waybill code for accurate results.
 5. **Parcel Collection and Dispatch:** Track which parcels remain in storage and which have been collected or dispatched.
 6. **Customer Communication:** Support communication with recipients when consignments arrive and are ready for collection.
 
@@ -35,10 +35,10 @@ STOQWISE is Nigerian parcel management software designed to simplify parcel regi
 
 - Digital Parcel Registration & Waybill Management
 - Assisted Waybill Scanning (when online)
-- World Search by complete waybill code
+- World Search across STOQWISE's participating network using complete waybill codes
+- Customer Registration Portal (pre-register sender, receiver, and parcel details before visiting the station to reduce manual entry and waiting times; physical receipt and confirmation by transport company staff are still required)
 - Storage Location Management & Parcel Photography
 - Branch and Department Management
-- Company-Specific Customer Portal
 - Digital Collection Records & Mobile-Friendly Experience
 
 ## Who STOQWISE Serves

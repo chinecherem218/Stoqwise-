@@ -199,9 +199,6 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                 <li>
                   <strong>Android SMS Gateway &amp; Telecom Carriers:</strong> When a company configures an external Android SMS gateway (such as <span className="font-mono text-xs">api.sms-gate.app</span>), recipient phone numbers and message text are relayed through that gateway to the company&apos;s own Android phone and Nigerian mobile network operator.
                 </li>
-                <li>
-                  <strong>GitHub Releases (GitHub, Inc.):</strong> Hosts the official Android APK release artifacts fetched through our backend server when a user clicks <strong>Install STOQWISE</strong>. No user personal account data is sent to GitHub during this check.
-                </li>
               </ul>
               <p>
                 Where personal data is transferred outside Nigeria, we take reasonable steps consistent with the NDPA 2023 (such as using reputable providers, encrypted HTTPS transport, minimizing transmitted fields, and disabling stateful AI prompt storage) to protect that data.
@@ -236,7 +233,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                 <li>Saved SMS gateway credentials/secrets are encrypted at rest in the database using <strong>AES-256-GCM</strong>.</li>
                 <li>Database queries use parameterized queries via Drizzle ORM to guard against SQL injection.</li>
                 <li>Role-based permissions and company-scoped access checks isolate each transport company&apos;s operational records (aside from exact 6-character code lookups in World Search).</li>
-                <li>API keys and integration tokens (such as Gemini and optional GitHub credentials) are kept strictly on the server and never sent to browsers.</li>
+                <li>API keys and integration tokens (such as AI scanning credentials) are kept strictly on the server and never sent to browsers.</li>
               </ul>
               <p className="text-xs text-[#5C6F91] bg-slate-50 border border-slate-200 rounded-xl p-3">
                 <strong>Transparency Note:</strong> No online system is completely immune to risk. STOQWISE does not currently claim ISO 27001 or SOC 2 certification, and general consignment text fields (such as parcel descriptions and customer names) are stored in standard managed database tables rather than client-side end-to-end encrypted storage.

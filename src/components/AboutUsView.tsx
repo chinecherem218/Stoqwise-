@@ -136,9 +136,9 @@ const WORKFLOW_STEPS = [
     code: 'D',
     title: 'World Search',
     paragraphs: [
-      'World Search provides a centralized way to retrieve parcel records.',
-      'Rather than manually checking multiple registers or relying on fragmented records, authorized users can search for parcel information using its complete waybill identification code.',
-      'This makes record retrieval more straightforward across supported company operations.',
+      "World Search allows users to search for parcels using their complete waybill code across STOQWISE's participating network, rather than being restricted to searching within one particular branch.",
+      'Customers and authorized users should always enter the complete waybill code for accurate results.',
+      'This makes parcel record verification more straightforward and helps prevent confusion across participating locations and transport operations.',
     ],
   },
   {
@@ -179,7 +179,7 @@ const KEY_FEATURES = [
   {
     title: 'World Search',
     description:
-      'Retrieve parcel records through centralized search using complete waybill identification codes.',
+      "Search for parcels using their complete waybill code across STOQWISE's participating network rather than being restricted to one particular branch. Enter the complete waybill code for accurate results.",
   },
   {
     title: 'Storage Location Management',
@@ -197,9 +197,9 @@ const KEY_FEATURES = [
       'Organize operations around company structures, branches and departments.',
   },
   {
-    title: 'Customer Portal',
+    title: 'Customer Registration Portal',
     description:
-      "Provide customers with an accessible company-specific portal for parcel-related information without exposing other companies' records.",
+      "Customers can register their sender, receiver, and parcel details themselves before visiting the transport company's location—reducing manual entry for storekeepers, cutting queues and waiting times, and making registration more convenient. Submitting information through the portal does not automatically mean a parcel has been physically received or accepted; transport company staff must still handle the physical parcel and complete confirmation.",
   },
   {
     title: 'Arrival Notifications',
