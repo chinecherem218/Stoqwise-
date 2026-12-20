@@ -37,6 +37,7 @@ jobs:
       - name: Add SPA route entrypoints and 404 fallback
         run: |
           mkdir -p dist/gateway
+          cp dist/index.html dist/about.html
           cp dist/index.html dist/portal.html
           cp dist/index.html dist/register.html
           cp dist/index.html dist/terms.html
