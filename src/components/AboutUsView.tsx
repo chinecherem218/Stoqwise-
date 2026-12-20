@@ -59,7 +59,6 @@ const ABOUT_JSON_LD = {
         'Transport Company Operations',
         'Consignment Record Management',
         'World Search Waybill Identification',
-        'Android SMS Gateway Integration',
         'Customer Parcel Arrival Notifications',
       ],
       contactPoint: [
@@ -81,10 +80,10 @@ const ABOUT_JSON_LD = {
       url: 'https://stoqwise.com.ng/',
       applicationCategory: 'BusinessApplication',
       applicationSubCategory: 'Parcel Management and Digital Storekeeping Software',
-      operatingSystem: 'All Web Browsers, Mobile, Tablet, Desktop, Android SMS Gateway',
+      operatingSystem: 'All Web Browsers, Mobile, Tablet, Desktop',
       countryOfOrigin: 'Nigeria',
       description:
-        'Centralized digital parcel registration, waybill identification, storage location management, World Search retrieval, collection records, customer portal, and Android SMS Gateway notifications for transport companies.',
+        'Centralized digital parcel registration, waybill identification, storage location management, World Search retrieval, collection records, and customer portal for transport companies.',
       creator: {
         '@type': 'Person',
         name: 'Okoro Chinecherem Wisdom',
@@ -216,11 +215,6 @@ const KEY_FEATURES = [
     title: 'Mobile-Friendly Experience',
     description:
       'STOQWISE is designed to support convenient access through compatible mobile devices and computers.',
-  },
-  {
-    title: 'SMS Gateway Integration',
-    description:
-      'The STOQWISE ecosystem includes an Android SMS Gateway component designed to support business notification workflows through compatible Android devices.',
   },
   {
     title: 'Simplified User Experience',
@@ -674,10 +668,6 @@ export const AboutUsView: React.FC<AboutUsViewProps> = ({ onBack }) => {
               <span aria-hidden="true">·</span>
               <a href="/portal" className="text-[#2457D6] font-semibold hover:underline">
                 Customer Portal
-              </a>
-              <span aria-hidden="true">·</span>
-              <a href="/gateway" className="text-[#2457D6] font-semibold hover:underline">
-                SMS Gateway
               </a>
             </div>
           </div>

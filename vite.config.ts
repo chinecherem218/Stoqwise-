@@ -19,7 +19,7 @@ export default defineConfig(() => {
           name: 'STOQWISE',
           short_name: 'STOQWISE',
           description:
-            'STOQWISE smart parcel management, storekeeping, and Android SMS gateway platform.',
+            'STOQWISE smart parcel management, waybill, and digital storekeeping software.',
           theme_color: '#0D9488',
           background_color: '#101C36',
           display: 'standalone',
