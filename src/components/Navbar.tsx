@@ -12,7 +12,6 @@ import {
   Link2,
 } from 'lucide-react';
 import { NotificationBell } from './NotificationBell';
-import { PWAInstallButton } from '../hooks/usePWAInstall';
 
 interface NavbarProps {
   onToggleMobileMenu: () => void;
@@ -133,8 +132,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
               )}
             </div>
-
-            <PWAInstallButton label="Install App" />
 
             {onOpenCustomerPortal && (
               <button

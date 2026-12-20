@@ -22,7 +22,6 @@ import {
   ChevronDown,
   Search,
   ShieldCheck,
-  QrCode,
   RefreshCw,
   Download,
   Loader2,
@@ -833,17 +832,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </>
               )}
             </button>
-            {onOpenCustomerPortal && (
-              <button
-                type="button"
-                onClick={onOpenCustomerPortal}
-                className="inline-flex items-center gap-2 px-4 h-10 bg-[#EEF4FF] hover:bg-[#DCE6FA] border border-[#C5D6F5] text-[#101C36] rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer"
-              >
-                <QrCode className="w-4 h-4 text-[#2457D6]" />
-                <span>Customer Waybill Portal</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#FF922E]" />
-              </button>
-            )}
           </div>
         </div>
         {apkNotice && (
