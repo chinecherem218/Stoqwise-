@@ -366,13 +366,28 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
   };
 
   const formatVerifierError = (err: any): string => {
-    if (err?.code === 'auth/operation-not-allowed') {
-      return 'Email/Password sign-in is not yet enabled in Firebase Authentication. Enable Email/Password in Firebase Console → Authentication → Sign-in method.';
+    const code = String(err?.code || '');
+    const rawMsg = String(err?.message || '');
+    if (code === 'auth/operation-not-allowed') {
+      return 'Email verification is temporarily unavailable. Please try again later or contact support.';
     }
-    if (err?.code === 'auth/too-many-requests') {
-      return 'Too many verification requests. Please wait a minute and check the inbox/spam folder.';
+    if (code === 'auth/too-many-requests') {
+      return 'Too many verification requests. Please wait a minute and check the inbox or spam folder.';
     }
-    return err?.message || 'Failed to send Firebase verification email.';
+    if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+      return 'A verification link was already sent to this email—check the inbox or spam folder, or enter the same password used earlier to resend.';
+    }
+    if (
+      code === 'auth/network-request-failed' ||
+      code === 'auth/internal-error' ||
+      /DB_TIMEOUT|timeout|network|fetch|internal/i.test(rawMsg)
+    ) {
+      return 'Network error—please check your connection and try again.';
+    }
+    if (/firebase|auth\//i.test(rawMsg)) {
+      return 'Unable to send verification email right now. Please try again.';
+    }
+    return rawMsg || 'Failed to send verification email. Please try again.';
   };
 
   const handleSendEmpOtp = async () => {
@@ -458,13 +473,13 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
       }
 
       if (!fbUser) {
-        setEmpOtpError('Send the Firebase verification link first.');
+        setEmpOtpError('Send the verification link first.');
         return;
       }
 
       await fbUser.reload();
       if (!fbUser.emailVerified) {
-        setEmpOtpError('Employee has not clicked the Firebase verification link yet. Ask them to check their inbox/spam folder.');
+        setEmpOtpError('Employee has not clicked the verification link yet. Ask them to check their inbox or spam folder.');
         return;
       }
       const token = await fbUser.getIdToken(true);
@@ -480,7 +495,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
     e.preventDefault();
     if (!empFullName.trim() || !empEmail.trim() || !empPassword.trim() || !user) return;
     if (!empVerificationToken) {
-      setEmpOtpError('Please verify the employee email address via Firebase Authentication first.');
+      setEmpOtpError('Please verify the employee email address first.');
       return;
     }
 
@@ -605,7 +620,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
         const token = await fbUser.getIdToken(true);
         setEmailChangeToken(token);
         setEmailOtpSent(true);
-        setEmailChangeMsg({ type: 'success', text: 'New email verified via Firebase Authentication.' });
+        setEmailChangeMsg({ type: 'success', text: 'New email verified and ready to save.' });
         return;
       }
 
@@ -614,7 +629,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
       setEmailOtpCooldown(60);
       setEmailChangeMsg({
         type: 'success',
-        text: `Firebase verification link sent to ${cleanEmail}. Click the link in your inbox, then click "Check Verification".`,
+        text: `Verification link sent to ${cleanEmail}. Click the link in your inbox, then tap "Check Verification".`,
       });
     } catch (err: any) {
       setEmailChangeMsg({ type: 'error', text: formatVerifierError(err) });
@@ -1233,7 +1248,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
                 {empOtpSent && !empVerificationToken && (
                   <div className="flex flex-col sm:flex-row items-center justify-between gap-2 p-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5]">
                     <span className="text-xs text-[#101C36]">
-                      Firebase verification link sent. After the employee clicks the link, confirm below:
+                      Verification link sent. After the employee clicks the link, confirm below:
                     </span>
                     <button
                       type="button"
@@ -1249,7 +1264,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
                 {empVerificationToken && (
                   <p className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
                     <Check className="w-4 h-4" />
-                    <span>Employee email verified via Firebase Authentication.</span>
+                    <span>Employee email verified.</span>
                   </p>
                 )}
               </div>
@@ -1613,7 +1628,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
                 {emailOtpSent && !emailChangeToken && (
                   <div className="flex flex-col sm:flex-row items-center justify-between gap-2 p-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5]">
                     <span className="text-xs text-[#101C36]">
-                      Click the Firebase verification link in your new inbox, then check below:
+                      Click the verification link in your new inbox, then check below:
                     </span>
                     <button
                       type="button"

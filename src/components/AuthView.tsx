@@ -108,8 +108,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [acceptedTerms, setAcceptedTerms] = useState<boolean>(!!initialDraft.acceptedTerms);
   const [acceptedPrivacy, setAcceptedPrivacy] = useState<boolean>(!!initialDraft.acceptedPrivacy);
 
-  // Firebase email verification state
-  const [otpStatus, setOtpStatus] = useState<'idle' | 'sending' | 'sent' | 'failed' | 'verified'>(() =>
+  // Email verification state
+  const [otpStatus, setOtpStatus] = useState<'idle' | 'sending' | 'sent' | 'failed' | 'verified' | 'pending_existing'>(() =>
     initialDraft.otpSent ? 'sent' : 'idle'
   );
   const [otpSent, setOtpSent] = useState<boolean>(!!initialDraft.otpSent);
@@ -296,15 +296,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
         setOtpSent(true);
         setOtpStatus('verified');
         setOtpSendError(null);
-        setOtpMessage('Email verified via Firebase Authentication and ready for registration.');
+        setOtpMessage('Email verified and ready for registration.');
         return token;
       }
       if (!quiet) {
-        setError('Your email is not verified yet. Please click the verification link in your inbox (check spam folder too), then click Check Verification.');
+        setError('Your email is not verified yet. Please click the verification link in your inbox (check spam folder too), then tap Check Verification.');
       }
     } catch {
       if (!quiet) {
-        setError('Unable to check Firebase verification status right now. Please try again.');
+        setError('Unable to check verification status right now. Please try again.');
       }
     }
     return null;
@@ -374,10 +374,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
   };
 
+  const sanitizeAuthErrorMessage = (msg: string, fallback: string): string => {
+    const clean = String(msg || '').trim();
+    if (!clean) return fallback;
+    if (/DB_TIMEOUT|auth\/internal-error|auth\/network-request-failed|ETIMEDOUT|ECONNRESET|failed to fetch/i.test(clean)) {
+      return 'Network error—please check your connection and try again.';
+    }
+    if (/firebase|auth\//i.test(clean)) {
+      return fallback;
+    }
+    return clean;
+  };
+
   const formatFirebaseAuthError = (err: any): string => {
-    const code = err?.code || '';
+    const code = String(err?.code || '');
+    const rawMsg = String(err?.message || '');
     if (code === 'auth/operation-not-allowed') {
-      return 'Email/Password sign-in is not yet enabled in Firebase Authentication. In Firebase Console → Authentication → Sign-in method, enable Email/Password and try again.';
+      return 'Email verification is temporarily unavailable. Please try again later or contact support.';
     }
     if (code === 'auth/invalid-email') {
       return 'Please enter a valid administrator email address.';
@@ -386,12 +399,49 @@ export const AuthView: React.FC<AuthViewProps> = ({
       return 'Password must be at least 6 characters long.';
     }
     if (code === 'auth/too-many-requests') {
-      return 'Too many verification emails requested. Please wait a minute and check your inbox/spam folder before retrying.';
+      return 'Too many verification requests. Please wait a minute and check your inbox or spam folder before trying again.';
     }
     if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
-      return 'A pending Firebase verification already exists for this email. Enter the same password you used before, or use a different email address.';
+      return 'A verification link was already sent to this email—check your inbox or spam folder. Enter the same password you used before and tap Resend Link, or send a fresh reset link below.';
     }
-    return err?.message || 'Could not send verification email via Firebase Authentication.';
+    if (
+      code === 'auth/network-request-failed' ||
+      code === 'auth/internal-error' ||
+      /DB_TIMEOUT|timeout|network|fetch|internal/i.test(rawMsg)
+    ) {
+      return 'Network error—please check your connection and try again.';
+    }
+    return sanitizeAuthErrorMessage(
+      rawMsg,
+      'Could not send the verification email right now. Please try again.'
+    );
+  };
+
+  const handleSendPendingResetLink = async () => {
+    setError(null);
+    setOtpSendError(null);
+    const cleanEmail = adminEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Enter a valid administrator email address first.');
+      return;
+    }
+    setOtpSending(true);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setOtpSent(true);
+      setOtpStatus('sent');
+      setOtpCooldown(60);
+      setOtpMessage(
+        `A fresh email link has been sent to ${cleanEmail}. Open your inbox (or spam folder), set your password from the link, then enter that password above and tap "I Have Verified My Email".`
+      );
+    } catch (err: any) {
+      const failMsg = formatFirebaseAuthError(err);
+      setOtpSendError(failMsg);
+      setOtpStatus('failed');
+      setError(failMsg);
+    } finally {
+      setOtpSending(false);
+    }
   };
 
   const handleSendVerificationEmail = async () => {
@@ -409,7 +459,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
 
     if (!adminPassword || adminPassword.length < 6) {
-      const msg = 'Enter your Password below (at least 6 characters) first so Firebase can send your verification link.';
+      const msg = 'Enter your Password (at least 6 characters) before sending your verification link.';
       setOtpSendError(msg);
       setOtpStatus('failed');
       setError(msg);
@@ -469,7 +519,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         setFirebaseIdToken(token);
         setOtpSent(true);
         setOtpStatus('verified');
-        setOtpMessage('Email verified via Firebase Authentication and ready for registration.');
+        setOtpMessage('Email verified and ready for registration.');
         return;
       }
 
@@ -478,12 +528,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
       setOtpStatus('sent');
       setOtpCooldown(60);
       setOtpMessage(
-        `Verification link sent to ${cleanEmail} via Firebase Authentication. Open your inbox (and spam folder) and click the link—this page will update automatically.`
+        `Verification link sent to ${cleanEmail}. Open your inbox (and spam folder) and click the link—this page will update automatically.`
       );
     } catch (err: any) {
+      const code = String(err?.code || '');
       const failMsg = formatFirebaseAuthError(err);
       setOtpSendError(failMsg);
-      setOtpStatus('failed');
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        setOtpStatus('pending_existing');
+      } else {
+        setOtpStatus('failed');
+      }
       setError(failMsg);
     } finally {
       setOtpSending(false);
@@ -511,15 +566,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
             setFirebaseIdToken(token);
             setOtpSent(true);
             setOtpStatus('verified');
-            setOtpMessage('Email verified via Firebase Authentication and ready for registration.');
+            setOtpMessage('Email verified and ready for registration.');
           }
         } catch {
-          // ignore if user hasn't created Firebase account yet
+          // ignore if user hasn't started email verification yet
         }
       }
       if (!token) {
         setError(
-          'Your email is not verified yet. Open the Firebase verification email in your inbox, click the link, then click "I Have Verified My Email".'
+          'Your email is not verified yet. Open the verification email in your inbox (or spam folder), click the link, then tap "I Have Verified My Email".'
         );
       }
     } finally {
@@ -576,7 +631,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       if (!otpSent) {
         await handleSendVerificationEmail();
       } else {
-        setError('Please click the Firebase verification link sent to your email before completing registration.');
+        setError('Please click the verification link sent to your email before completing registration.');
       }
       return;
     }
@@ -602,12 +657,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
       });
 
       if (!result.success) {
-        const msg = result.error || 'Registration failed';
-        if (/email verification|firebase|not been verified/i.test(msg)) {
+        const rawMsg = result.error || 'Registration failed';
+        if (/email verification|firebase|not been verified/i.test(rawMsg)) {
           setFirebaseIdToken(null);
           setOtpStatus(otpSent ? 'sent' : 'idle');
         }
-        setError(msg);
+        setError(
+          sanitizeAuthErrorMessage(
+            rawMsg,
+            'Registration could not be completed right now. Please check your connection and try again.'
+          )
+        );
       } else {
         sessionStorage.removeItem(REG_DRAFT_STORAGE_KEY);
         sessionStorage.removeItem(REG_REF_STORAGE_KEY);
@@ -621,7 +681,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
         }
       }
     } catch (err: any) {
-      setError(err.message || 'Error creating company account');
+      setError(
+        sanitizeAuthErrorMessage(
+          err?.message,
+          'Network error—please check your connection and try again.'
+        )
+      );
     } finally {
       setLoading(false);
     }
@@ -641,7 +706,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       await sendPasswordResetEmail(auth, cleanEmail);
       setRecoverResetSent(true);
       setSuccessMsg(
-        `Recovery instructions sent to ${cleanEmail}. Check your inbox (and spam folder), complete the Firebase password reset link, then enter that new password below to sync your STOQWISE login.`
+        `Recovery instructions sent to ${cleanEmail}. Check your inbox (and spam folder), complete the password reset link, then enter that new password below to update your STOQWISE login.`
       );
     } catch (err: any) {
       if (err?.code === 'auth/user-not-found') {
@@ -696,7 +761,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
             idToken = await cred.user.getIdToken(true);
           } else {
             await sendEmailVerification(cred.user);
-            setError('Your email still needs verification. Click the Firebase link sent to your inbox, then try again.');
+            setError('Your email still needs verification. Click the verification link sent to your inbox, then try again.');
             return;
           }
         } catch {
@@ -708,7 +773,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       }
 
       if (!idToken) {
-        setError('Unable to verify Firebase email ownership. Please complete the recovery email link first.');
+        setError('Unable to verify email ownership. Please complete the recovery email link first.');
         return;
       }
 
@@ -1234,106 +1299,26 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         />
                       </div>
 
-                      <div className="space-y-2.5">
-                        <label htmlFor="reg-admin-email" className="block text-xs font-semibold text-[#101C36]">
-                          Email Address * (Verification Required)
+                      <div>
+                        <label htmlFor="reg-admin-email" className="block text-xs font-semibold text-[#101C36] mb-1">
+                          Email Address *
                         </label>
-                        <div className="flex flex-col sm:flex-row gap-2">
-                          <input
-                            id="reg-admin-email"
-                            type="email"
-                            required
-                            value={adminEmail}
-                            onChange={(e) => {
-                              setAdminEmail(e.target.value);
-                              setFirebaseIdToken(null);
-                              setOtpSent(false);
-                              setOtpStatus('idle');
-                              setOtpMessage(null);
-                              setOtpSendError(null);
-                            }}
-                            placeholder="admin@company.ng"
-                            className={`${INPUT_CLASS} flex-1`}
-                          />
-                          <button
-                            type="button"
-                            onClick={handleSendVerificationEmail}
-                            disabled={otpSending || otpCooldown > 0 || !adminEmail.trim() || !!firebaseIdToken}
-                            className="px-4 py-2 min-h-[44px] bg-[#101C36] hover:bg-[#1B2F5A] disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold rounded-xl whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
-                          >
-                            {firebaseIdToken ? (
-                              <>
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>Verified</span>
-                              </>
-                            ) : otpSending ? (
-                              <span>Sending...</span>
-                            ) : otpCooldown > 0 ? (
-                              <span>Resend ({otpCooldown}s)</span>
-                            ) : otpStatus === 'failed' ? (
-                              <>
-                                <RefreshCw className="w-3.5 h-3.5" />
-                                <span>Retry Link</span>
-                              </>
-                            ) : otpSent ? (
-                              <span>Resend Link</span>
-                            ) : (
-                              <span>Send Verification Link</span>
-                            )}
-                          </button>
-                        </div>
-
-                        {otpStatus === 'sending' && (
-                          <div className="p-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs font-medium text-[#2457D6]">
-                            Sending Firebase verification link to {adminEmail.trim().toLowerCase()}...
-                          </div>
-                        )}
-
-                        {otpStatus === 'failed' && otpSendError && (
-                          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between gap-2.5">
-                            <div className="flex items-start gap-2">
-                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                              <span>{otpSendError}</span>
-                            </div>
-                            {otpCooldown <= 0 && !otpSending && (
-                              <button
-                                type="button"
-                                onClick={handleSendVerificationEmail}
-                                className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 font-bold text-[11px] hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                Retry
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {otpSent && !firebaseIdToken && (
-                          <div className="space-y-2 pt-1">
-                            {otpMessage && (
-                              <div className="p-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs font-medium text-[#101C36]">
-                                {otpMessage}
-                              </div>
-                            )}
-                            <div className="flex flex-col sm:flex-row gap-2">
-                              <button
-                                type="button"
-                                onClick={handleCheckVerification}
-                                disabled={otpVerifying}
-                                className="flex-1 px-4 py-2 min-h-[44px] bg-[#2457D6] hover:bg-[#1D46B8] disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold rounded-xl whitespace-nowrap cursor-pointer flex items-center justify-center gap-2"
-                              >
-                                <CheckCircle2 className="w-4 h-4" />
-                                <span>{otpVerifying ? 'Checking Verification...' : 'I Have Verified My Email'}</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {firebaseIdToken && (
-                          <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                            <span>Email verified via Firebase Authentication and ready for registration.</span>
-                          </div>
-                        )}
+                        <input
+                          id="reg-admin-email"
+                          type="email"
+                          required
+                          value={adminEmail}
+                          onChange={(e) => {
+                            setAdminEmail(e.target.value);
+                            setFirebaseIdToken(null);
+                            setOtpSent(false);
+                            setOtpStatus('idle');
+                            setOtpMessage(null);
+                            setOtpSendError(null);
+                          }}
+                          placeholder="admin@company.ng"
+                          className={INPUT_CLASS}
+                        />
                       </div>
 
                       <div>
@@ -1378,7 +1363,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
                             type="password"
                             required
                             value={adminPassword}
-                            onChange={(e) => setAdminPassword(e.target.value)}
+                            onChange={(e) => {
+                              setAdminPassword(e.target.value);
+                              if (otpStatus === 'pending_existing') {
+                                setOtpSendError(null);
+                              }
+                            }}
                             placeholder="Min 6 characters"
                             className={INPUT_CLASS}
                           />
@@ -1397,6 +1387,108 @@ export const AuthView: React.FC<AuthViewProps> = ({
                             className={INPUT_CLASS}
                           />
                         </div>
+                      </div>
+
+                      {/* Email Verification Trigger (placed after Password fields for natural top-to-bottom flow) */}
+                      <div className="space-y-2.5 pt-1">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#101C36]">
+                            Email Verification *
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleSendVerificationEmail}
+                            disabled={otpSending || otpCooldown > 0 || !adminEmail.trim() || !!firebaseIdToken}
+                            className="px-4 py-2 min-h-[44px] bg-[#101C36] hover:bg-[#1B2F5A] disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold rounded-xl whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
+                          >
+                            {firebaseIdToken ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Verified</span>
+                              </>
+                            ) : otpSending ? (
+                              <span>Sending...</span>
+                            ) : otpCooldown > 0 ? (
+                              <span>Resend ({otpCooldown}s)</span>
+                            ) : otpSent || otpStatus === 'pending_existing' ? (
+                              <>
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                <span>Resend Link</span>
+                              </>
+                            ) : (
+                              <span>Send Verification Link</span>
+                            )}
+                          </button>
+                        </div>
+
+                        {otpStatus === 'sending' && (
+                          <div className="p-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs font-medium text-[#2457D6]">
+                            Sending verification link to {adminEmail.trim().toLowerCase()}...
+                          </div>
+                        )}
+
+                        {otpStatus === 'pending_existing' && otpSendError && (
+                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-2">
+                            <div className="flex items-start gap-2">
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                              <span>{otpSendError}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleSendPendingResetLink}
+                              disabled={otpSending || otpCooldown > 0}
+                              className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold text-[11px] hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                            >
+                              {otpSending ? 'Sending...' : 'Send fresh reset link instead'}
+                            </button>
+                          </div>
+                        )}
+
+                        {otpStatus === 'failed' && otpSendError && (
+                          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between gap-2.5">
+                            <div className="flex items-start gap-2">
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                              <span>{otpSendError}</span>
+                            </div>
+                            {otpCooldown <= 0 && !otpSending && (
+                              <button
+                                type="button"
+                                onClick={handleSendVerificationEmail}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 font-bold text-[11px] hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                Try Again
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {otpSent && !firebaseIdToken && (
+                          <div className="space-y-2 pt-1">
+                            {otpMessage && (
+                              <div className="p-2.5 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs font-medium text-[#101C36]">
+                                {otpMessage}
+                              </div>
+                            )}
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <button
+                                type="button"
+                                onClick={handleCheckVerification}
+                                disabled={otpVerifying}
+                                className="flex-1 px-4 py-2 min-h-[44px] bg-[#2457D6] hover:bg-[#1D46B8] disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-bold rounded-xl whitespace-nowrap cursor-pointer flex items-center justify-center gap-2"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>{otpVerifying ? 'Checking Verification...' : 'I Have Verified My Email'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {firebaseIdToken && (
+                          <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>Email verified and ready for registration.</span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1479,14 +1571,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   </form>
                 )}
 
-                {/* 3. PASSWORD RECOVERY MODE (Firebase Verified) */}
+                {/* 3. PASSWORD RECOVERY MODE */}
                 {mode === 'recover' && (
                   <form onSubmit={handleRecoverSubmit} className="space-y-4">
                     <div className="p-3.5 rounded-2xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs text-[#101C36] space-y-1">
                       <p className="font-bold">Two-Step Email-Verified Password Reset</p>
                       <p className="text-slate-600">
                         1. Enter your registered email and click <strong>Send Recovery Email</strong>.<br />
-                        2. Complete the Firebase link in your inbox, enter that password below, and click <strong>Verify &amp; Reset Password</strong>.
+                        2. Complete the link in your inbox, enter that password below, and click <strong>Verify &amp; Reset Password</strong>.
                       </p>
                     </div>
 
