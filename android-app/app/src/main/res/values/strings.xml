@@ -2,8 +2,9 @@
 <resources>
     <string name="app_name">STOQWISE</string>
     <string name="loading_stoqwise">Connecting to STOQWISE…</string>
-    <string name="offline_title">No Internet Connection</string>
-    <string name="offline_subtitle">STOQWISE requires a network connection to sync parcels, consignments, and company records. Check your mobile data or Wi-Fi and try again.</string>
+    <string name="offline_title">Connect Once to Go Offline</string>
+    <string name="offline_subtitle">Turn on mobile data or Wi-Fi once to save STOQWISE on this device. After that, the app opens and works offline and syncs automatically when you reconnect.</string>
+    <string name="offline_cached_toast">Offline mode — showing saved app data</string>
     <string name="connection_error_title">Unable to Reach STOQWISE</string>
     <string name="connection_error_subtitle">We could not connect to the STOQWISE server right now. Check your network connection and tap Retry.</string>
     <string name="server_error_subtitle">The STOQWISE page could not be loaded right now (HTTP %1$d). Please retry or return to the STOQWISE home page.</string>

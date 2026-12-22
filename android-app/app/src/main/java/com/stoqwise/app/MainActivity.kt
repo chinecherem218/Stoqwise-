@@ -24,6 +24,7 @@ import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.ServiceWorkerController
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -60,6 +61,9 @@ class MainActivity : AppCompatActivity() {
     private var cameraPermissionAttempted = false
     private var swipeRefreshLocked = false
     private var hasMainFrameError = false
+    private var lastMainFrameFailed = false
+    private var hasLoadedAppContent = false
+    private var triedOfflineCacheFallback = false
     private var isInitialPageLoad = true
     private var lastLoadedUrl: String = BuildConfig.STOQWISE_BASE_URL
 
@@ -120,9 +124,16 @@ class MainActivity : AppCompatActivity() {
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             runOnUiThread {
+                updateWebViewCacheMode(forceOfflineCache = false)
                 if (hasMainFrameError) {
                     reloadCurrentPage()
                 }
+            }
+        }
+
+        override fun onLost(network: Network) {
+            runOnUiThread {
+                updateWebViewCacheMode(forceOfflineCache = true)
             }
         }
     }
@@ -175,19 +186,15 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState != null) {
             isInitialPageLoad = false
             binding.initialLoadingOverlay.visibility = View.GONE
+            updateWebViewCacheMode()
             binding.webView.restoreState(savedInstanceState)
-        } else if (isNetworkConnected()) {
+        } else {
             lastLoadedUrl = initialUrl
             isInitialPageLoad = true
+            triedOfflineCacheFallback = false
+            updateWebViewCacheMode()
             binding.initialLoadingOverlay.visibility = View.VISIBLE
             binding.webView.loadUrl(initialUrl)
-        } else {
-            isInitialPageLoad = false
-            lastLoadedUrl = initialUrl
-            showErrorOverlay(
-                title = getString(R.string.offline_title),
-                message = getString(R.string.offline_subtitle)
-            )
         }
     }
 
@@ -254,8 +261,20 @@ class MainActivity : AppCompatActivity() {
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         settings.mediaPlaybackRequiresUserGesture = false
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.cacheMode = if (isNetworkConnected()) {
+            WebSettings.LOAD_DEFAULT
+        } else {
+            WebSettings.LOAD_CACHE_ELSE_NETWORK
+        }
         settings.userAgentString = "${settings.userAgentString} StoqwiseAndroid/${BuildConfig.VERSION_NAME}"
+
+        runCatching {
+            val swController = ServiceWorkerController.getInstance()
+            swController.serviceWorkerWebSettings.apply {
+                allowContentAccess = true
+                cacheMode = WebSettings.LOAD_DEFAULT
+            }
+        }
 
         webView.addJavascriptInterface(BlobDownloadBridge(), "StoqwiseAndroidDownloader")
         webView.addJavascriptInterface(UiBridge(), "StoqwiseAndroidUi")
@@ -294,23 +313,33 @@ class MainActivity : AppCompatActivity() {
                 swipeRefreshLocked = false
                 binding.swipeRefresh.isEnabled = true
                 hasMainFrameError = false
+                lastMainFrameFailed = false
                 binding.offlineOverlay.visibility = View.GONE
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
-                if (!hasMainFrameError) {
+                if (!hasMainFrameError && !lastMainFrameFailed && !url.isNullOrBlank() && !url.startsWith("about:")) {
+                    hasLoadedAppContent = true
+                    triedOfflineCacheFallback = false
                     isInitialPageLoad = false
                     binding.initialLoadingOverlay.visibility = View.GONE
+                    binding.offlineOverlay.visibility = View.GONE
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (!hasMainFrameError && !lastMainFrameFailed && !url.isNullOrBlank() && !url.startsWith("about:")) {
+                    hasLoadedAppContent = true
+                    triedOfflineCacheFallback = false
+                    binding.offlineOverlay.visibility = View.GONE
+                }
                 isInitialPageLoad = false
                 binding.initialLoadingOverlay.visibility = View.GONE
                 binding.swipeRefresh.isRefreshing = false
                 binding.progressBar.visibility = View.GONE
+                updateWebViewCacheMode()
                 CookieManager.getInstance().flush()
             }
 
@@ -325,6 +354,35 @@ class MainActivity : AppCompatActivity() {
                 if (error?.errorCode == ERROR_UNKNOWN && errorDesc.contains("ERR_ABORTED", ignoreCase = true)) {
                     return
                 }
+                lastMainFrameFailed = true
+
+                // When offline, try pulling the cached web app before showing any error overlay.
+                if (!isNetworkConnected()) {
+                    if (!hasLoadedAppContent && !triedOfflineCacheFallback) {
+                        triedOfflineCacheFallback = true
+                        hasMainFrameError = false
+                        binding.webView.settings.cacheMode = WebSettings.LOAD_CACHE_ONLY
+                        val target = lastLoadedUrl.ifBlank { BuildConfig.STOQWISE_BASE_URL }
+                        binding.webView.loadUrl(target)
+                        return
+                    }
+                    if (hasLoadedAppContent) {
+                        hasMainFrameError = false
+                        isInitialPageLoad = false
+                        binding.initialLoadingOverlay.visibility = View.GONE
+                        binding.offlineOverlay.visibility = View.GONE
+                        binding.swipeRefresh.isRefreshing = false
+                        binding.progressBar.visibility = View.GONE
+                        updateWebViewCacheMode(forceOfflineCache = true)
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.offline_cached_toast),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return
+                    }
+                }
+
                 hasMainFrameError = true
                 isInitialPageLoad = false
                 binding.initialLoadingOverlay.visibility = View.GONE
@@ -500,16 +558,25 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun updateWebViewCacheMode(forceOfflineCache: Boolean = false) {
+        val mode = if (forceOfflineCache || !isNetworkConnected()) {
+            WebSettings.LOAD_CACHE_ELSE_NETWORK
+        } else {
+            WebSettings.LOAD_DEFAULT
+        }
+        binding.webView.settings.cacheMode = mode
+    }
+
     private fun reloadCurrentPage() {
-        if (!isNetworkConnected()) {
+        updateWebViewCacheMode()
+        if (!isNetworkConnected() && hasLoadedAppContent) {
             binding.swipeRefresh.isRefreshing = false
-            showErrorOverlay(
-                title = getString(R.string.offline_title),
-                message = getString(R.string.offline_subtitle)
-            )
+            binding.progressBar.visibility = View.GONE
+            Toast.makeText(this, getString(R.string.offline_cached_toast), Toast.LENGTH_SHORT).show()
             return
         }
         hasMainFrameError = false
+        triedOfflineCacheFallback = false
         binding.offlineOverlay.visibility = View.GONE
         binding.progressBar.visibility = View.VISIBLE
         if (isInitialPageLoad) {
@@ -524,19 +591,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadHomePage() {
-        if (!isNetworkConnected()) {
-            binding.swipeRefresh.isRefreshing = false
-            showErrorOverlay(
-                title = getString(R.string.offline_title),
-                message = getString(R.string.offline_subtitle)
-            )
-            return
-        }
+        updateWebViewCacheMode()
         hasMainFrameError = false
-        isInitialPageLoad = true
+        triedOfflineCacheFallback = false
         lastLoadedUrl = BuildConfig.STOQWISE_BASE_URL
         binding.offlineOverlay.visibility = View.GONE
-        binding.initialLoadingOverlay.visibility = View.VISIBLE
+        if (!hasLoadedAppContent) {
+            isInitialPageLoad = true
+            binding.initialLoadingOverlay.visibility = View.VISIBLE
+        }
         binding.progressBar.visibility = View.VISIBLE
         binding.webView.loadUrl(BuildConfig.STOQWISE_BASE_URL)
     }
