@@ -7,7 +7,7 @@ interface LegalDocProps {
   onBack?: () => void;
 }
 
-const EFFECTIVE_DATE = 'December 17, 2026';
+const EFFECTIVE_DATE = 'December 24, 2026';
 
 export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
   useEffect(() => {
@@ -122,7 +122,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                   <strong>STOQWISE as Data Controller:</strong> For transport company registration details, staff user accounts, subscription payment proofs, referral partner payout records, policy acceptance logs, and platform security/audit records.
                 </li>
                 <li>
-                  <strong>STOQWISE as Data Processor:</strong> For sender, receiver, driver, and customer parcel records uploaded or entered by transport companies (including via the Customer Waybill Portal and waybill scanner). In these cases, the relevant transport company is the <strong>Data Controller</strong> responsible for determining why the data is collected and ensuring a lawful basis under the NDPA 2023.
+                  <strong>STOQWISE as Data Processor:</strong> For sender, receiver, driver, and customer parcel records uploaded or entered by transport companies (including records scanned via the optional AI waybill scanner). In these cases, the relevant transport company is the <strong>Data Controller</strong> responsible for determining why the data is collected and ensuring a lawful basis under the NDPA 2023.
                 </li>
               </ul>
             </section>
@@ -134,13 +134,13 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                   <strong>Company &amp; Account Data:</strong> Company name, company code, branch names and collection addresses, staff full names, email addresses, usernames, phone numbers, assigned roles/permissions, and hashed passwords (we never store plaintext passwords).
                 </li>
                 <li>
-                  <strong>Consignment &amp; Parcel Data:</strong> Unique 6-character waybill codes, sender and receiver names and phone numbers, origin and destination cities/parks, parcel descriptions, package counts, storage shelf locations, Waybill Price and Storekeeping Price amounts/payment statuses, dispatch/arrival/collection timestamps, and any parcel or damage photographs explicitly uploaded by staff or customers.
+                  <strong>Consignment &amp; Parcel Data:</strong> Unique 6-character waybill codes (replacing temporary local offline references such as <span className="font-mono text-xs">TEMP-xxxx</span> once synced online), sender and receiver names and phone numbers, origin and destination cities/parks, parcel descriptions, package counts, storage shelf locations, Waybill Price and Storekeeping Price amounts/payment statuses, arrival/collection timestamps, and any parcel or damage photographs explicitly uploaded by authorized staff.
                 </li>
                 <li>
                   <strong>Fleet &amp; Driver Data:</strong> Driver names, phone numbers, and vehicle/plate numbers entered by the transport company.
                 </li>
                 <li>
-                  <strong>Waybill Scanner Images:</strong> When a storekeeper selects a paper waybill photo using the optional <strong>Scan Waybill</strong> button, the image is compressed/resized in the browser (where supported) and uploaded transiently to our server for OCR and AI text extraction. Waybill scan images are <strong>not</strong> stored in a permanent waybill-scan archive table; only an operational audit log entry (recording user, timestamp, extraction mode, and field count) is retained. Separate parcel or damage photos uploaded on the form <em>are</em> saved as part of the consignment record.
+                  <strong>Waybill Scanner Images:</strong> When a storekeeper captures or selects a paper waybill photo using the optional <strong>Scan Waybill</strong> button (camera or gallery), the image is resized/optimized in the browser when needed for fast upload and sent transiently to our server for single-pass direct AI text extraction. Waybill scan images are <strong>not</strong> stored in a permanent waybill-scan archive table; only an operational audit log entry (recording user, timestamp, extraction mode, and field count) is retained. Separate parcel or damage photos uploaded on the form <em>are</em> saved as part of the consignment record.
                 </li>
                 <li>
                   <strong>Automated SMS Gateway Data:</strong> If a company enables SMS automation, we store the gateway configuration credentials (encrypted at rest using AES-256-GCM) and SMS delivery logs containing recipient name, recipient phone number, waybill code, message body, event type, and delivery status timestamps.
@@ -162,7 +162,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                   <strong>Performance of a Contract:</strong> To create and maintain company/staff accounts, generate waybill codes, track parcels across branches, issue PDF receipts, verify subscriptions, and pay referral commissions.
                 </li>
                 <li>
-                  <strong>Consent:</strong> Where you opt in to optional features such as uploading a waybill photo for AI/OCR scanning, enabling referral payouts, or receiving non-essential communications.
+                  <strong>Consent:</strong> Where you opt in to optional features such as uploading a waybill photo for AI scanning, enabling referral payouts, or receiving non-essential communications.
                 </li>
                 <li>
                   <strong>Legal Obligation:</strong> To maintain policy acceptance audit records, comply with lawful requests from Nigerian authorities, and fulfill NDPA 2023 accountability duties.
@@ -175,9 +175,9 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
             </section>
 
             <section className="space-y-2.5">
-              <h2 className="text-lg font-bold text-[#101C36]">4. Automated Processing, AI &amp; OCR Transparency</h2>
+              <h2 className="text-lg font-bold text-[#101C36]">4. Automated Processing &amp; AI Transparency</h2>
               <p>
-                Our optional waybill scanner combines Tesseract OCR with Google Gemini AI solely to pre-fill parcel intake fields faster. We send stateless extraction requests with server-side storage disabled (<span className="font-mono text-xs">store: false</span>) where supported by the Gemini API. However, the waybill image is transmitted to Google&apos;s API servers for inference. STOQWISE does not make automated decisions with legal or similarly significant effects without human involvement—a storekeeper must review and manually submit every parcel registration.
+                Our optional waybill scanner uses Google Gemini vision AI directly solely to pre-fill parcel intake fields faster. We send stateless extraction requests with server-side storage disabled (<span className="font-mono text-xs">store: false</span>) where supported by the Gemini API. However, the waybill image is transmitted to Google&apos;s API servers for inference. STOQWISE does not make automated decisions with legal or similarly significant effects without human involvement—a storekeeper must review and manually submit every parcel registration.
               </p>
             </section>
 
@@ -216,10 +216,10 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                   <strong>sessionStorage:</strong> Holds temporary form drafts while registering a parcel or company, plus short-lived deduplication records for recently scanned waybills within the active tab.
                 </li>
                 <li>
-                  <strong>IndexedDB:</strong> Caches offline consignment drafts, pending photo attachments, and offline sync queues so storekeepers can work during poor connectivity.
+                  <strong>IndexedDB:</strong> Caches offline consignment drafts (including temporary local references like <span className="font-mono text-xs">TEMP-xxxx</span> that convert into permanent unique 6-character codes once synced online), pending photo attachments, and offline sync queues so storekeepers can work during poor connectivity.
                 </li>
                 <li>
-                  <strong>Service Worker / Cache Storage:</strong> Caches static app assets and optional offline OCR language files so the PWA loads reliably and can perform basic on-device OCR when offline.
+                  <strong>Service Worker / Cache Storage:</strong> Caches static app assets so the PWA loads reliably and remains accessible when offline.
                 </li>
               </ul>
             </section>

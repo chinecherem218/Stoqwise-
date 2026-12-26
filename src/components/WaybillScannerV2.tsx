@@ -67,11 +67,8 @@ function labelUncertain(fields: string[]): string[] {
 
 function buildMetaNotes(result: ScanCoreResult): string[] {
   const notes: string[] = [];
-  if (result.preservedOriginal) notes.push('Original quality preserved');
-  if (result.autoCropped) notes.push('Cropped');
   if (result.autoEnhanced) notes.push('Enhanced');
-  if (result.rotatedDegrees || result.deskewDegrees) notes.push('Straightened');
-  if (result.ocrUsed) notes.push('AI + OCR cross-checked');
+  if (result.autoCropped) notes.push('Cropped');
   if (result.verified) notes.push('Verified');
   return notes;
 }
@@ -192,8 +189,8 @@ export const WaybillScannerV2: React.FC<WaybillScannerV2Props> = ({
     setBanner(null);
     setLastWasDeep(Boolean(options.forceVerify));
     setStage('analyzing');
-    setStageMessage(options.forceVerify ? 'Preparing 2-pass verification scan…' : 'Checking image clarity…');
-    setProgressPct(8);
+    setStageMessage(options.forceVerify ? 'Double-checking waybill…' : 'Preparing photo…');
+    setProgressPct(10);
 
     try {
       const result = await runWaybillScan({
@@ -428,7 +425,7 @@ export const WaybillScannerV2: React.FC<WaybillScannerV2Props> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2457D6] hover:bg-[#1D46B8] text-white font-semibold text-[11px] transition-colors cursor-pointer"
                 >
                   <ShieldCheck className="w-3 h-3" />
-                  <span>Deep Re-Scan (Verify)</span>
+                  <span>Verify Scan</span>
                 </button>
               )}
               <button
@@ -478,19 +475,15 @@ export const WaybillScannerV2: React.FC<WaybillScannerV2Props> = ({
               )}
             </div>
 
-            {lastFileRef.current && !banner.verified && (
+            {lastFileRef.current && !banner.verified && banner.tone === 'amber' && (
               <button
                 type="button"
                 disabled={!isOnline}
                 onClick={onVerifyScan}
-                className={`self-start ml-6 sm:ml-0 shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-semibold text-[11px] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
-                  banner.tone === 'amber'
-                    ? 'bg-white hover:bg-amber-100 border-amber-300 text-amber-900 cursor-pointer'
-                    : 'bg-white hover:bg-emerald-100 border-emerald-300 text-emerald-900 cursor-pointer'
-                }`}
+                className="self-start ml-6 sm:ml-0 shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-semibold text-[11px] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed bg-white hover:bg-amber-100 border-amber-300 text-amber-900 cursor-pointer"
               >
                 <ShieldCheck className="w-3 h-3" />
-                <span>Deep Re-Scan (Verify)</span>
+                <span>Verify Scan</span>
               </button>
             )}
           </div>

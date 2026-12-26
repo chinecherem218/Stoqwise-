@@ -7,7 +7,7 @@ interface LegalDocProps {
   onBack?: () => void;
 }
 
-const EFFECTIVE_DATE = 'December 17, 2026';
+const EFFECTIVE_DATE = 'December 24, 2026';
 
 export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
   useEffect(() => {
@@ -107,7 +107,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">1. Acceptance of Terms &amp; Eligibility</h2>
               <p>
-                By creating a STOQWISE company account, signing in as an authorized staff member, using the Customer Waybill Portal, downloading the STOQWISE Android application, or clicking to accept these Terms, you agree to be bound by this Agreement and our{' '}
+                By creating a STOQWISE company account, signing in as an authorized staff member, downloading the STOQWISE Android application, or clicking to accept these Terms, you agree to be bound by this Agreement and our{' '}
                 <a href="/privacy" className="text-[#2457D6] font-semibold hover:underline">
                   Privacy Policy
                 </a>
@@ -125,13 +125,13 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
               </p>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>Multi-branch company accounts, role-based staff access, and unique 6-character waybill code generation.</li>
-                <li>Parcel intake, dispatch, arrival, collection, storage location tracking, damaged-parcel logging, and optional parcel/damage photo attachments.</li>
+                <li>Parcel intake, arrival, collection, storage location tracking, damaged-parcel logging, and optional parcel/damage photo attachments uploaded by authorized staff.</li>
                 <li>Waybill Price and Storekeeping Price recording and payment-status tracking (Paid / Not Paid).</li>
-                <li>Driver and vehicle fleet management, storekeeper desk tools, PDF waybill receipt generation, and Excel/spreadsheet exports.</li>
-                <li>World Search (exact complete waybill code lookup across STOQWISE&apos;s participating network, not restricted to a single branch) and the Customer Self-Service Registration Portal (which allows customers to submit parcel details ahead of time, subject to physical handling and confirmation by transport company staff).</li>
-                <li>Optional gallery-based AI and OCR waybill scanning to pre-fill registration forms.</li>
+                <li>Driver and vehicle fleet management, storekeeper tools, PDF waybill receipt generation, and Excel/spreadsheet exports.</li>
+                <li>World Search (exact complete waybill code lookup across STOQWISE&apos;s participating network, not restricted to a single branch).</li>
+                <li>Optional camera or gallery AI waybill scanning to pre-fill registration forms when online.</li>
                 <li>Optional automated SMS notification integration via a company-operated Android SMS gateway, plus manual WhatsApp message link generation (which opens the user&apos;s WhatsApp client rather than sending automatically).</li>
-                <li>Offline-capable Progressive Web App (PWA) caching and offline parcel registration queuing that syncs automatically once connectivity returns.</li>
+                <li>Offline-capable Progressive Web App (PWA) caching and offline parcel registration queuing. Offline registrations receive a temporary local reference (e.g., <span className="font-mono text-xs">TEMP-xxxx</span>) that automatically converts into a permanent unique 6-character waybill code based on the parcel count once connectivity returns.</li>
               </ul>
               <p className="font-medium text-[#101C36] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl p-3.5">
                 STOQWISE is a software provider only. We do not transport, store, insure, inspect, or take physical custody of parcels, and we are not a party to carriage contracts between transport companies, drivers, senders, or receivers.
@@ -151,19 +151,19 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             </section>
 
             <section className="space-y-2.5">
-              <h2 className="text-lg font-bold text-[#101C36]">4. Optional AI &amp; OCR Waybill Scanner</h2>
+              <h2 className="text-lg font-bold text-[#101C36]">4. Optional AI Waybill Scanner</h2>
               <p>
-                Where enabled for a company by STOQWISE administration, storekeepers may tap <strong>Scan Waybill</strong> to pick a photograph of a paper waybill from their device gallery. STOQWISE processes the image using automated Optical Character Recognition (Tesseract OCR) and Google Gemini AI to extract readable text into form fields (and falls back to OCR-only extraction when AI is unavailable or the device is offline).
+                Where enabled for a company by STOQWISE administration, storekeepers may tap <strong>Scan Waybill</strong> to capture or select a photograph of a paper waybill using their device camera or gallery. When online, STOQWISE processes the image directly using Google Gemini vision AI to extract readable text into form fields quickly.
               </p>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>
-                  <strong>Mandatory Human Review:</strong> OCR and AI extraction can misread handwriting, smudged ink, phone digits, or unfamiliar layouts. Storekeepers must always inspect and verify every extracted field before registering a parcel or triggering customer SMS alerts.
+                  <strong>Mandatory Human Review:</strong> AI extraction can misread handwriting, smudged ink, phone digits, or unfamiliar layouts. Storekeepers must always inspect and verify every extracted field before registering a parcel or triggering customer SMS alerts.
                 </li>
                 <li>
                   <strong>No Liability for Unverified Scans:</strong> STOQWISE is not liable for misdirected parcels, wrong phone numbers, failed SMS deliveries, or billing errors resulting from unverified scanned values.
                 </li>
                 <li>
-                  <strong>Availability:</strong> Automated scanning depends on image clarity, internet connectivity, and third-party AI availability; manual registration remains available at all times.
+                  <strong>Availability:</strong> Automated scanning requires an active internet connection and depends on image clarity and AI service availability; manual registration remains available offline and online at all times.
                 </li>
               </ul>
             </section>
@@ -171,7 +171,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">5. Automated SMS Notifications &amp; Customer Communications</h2>
               <p>
-                Transport companies may optionally connect their own Android phone and SIM card using a supported SMS gateway service (such as <span className="font-mono text-xs">api.sms-gate.app</span> or the STOQWISE Gateway portal) to send automated parcel notifications (e.g., registration, dispatch, arrival, or collection updates).
+                Transport companies may optionally connect their own Android phone and SIM card using a supported SMS gateway service (such as <span className="font-mono text-xs">api.sms-gate.app</span> or the STOQWISE Gateway portal) to send automated parcel notifications (e.g., registration, arrival, or collection updates).
               </p>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>
@@ -240,7 +240,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">10. Offline Mode, Backups &amp; Service Availability</h2>
               <p>
-                We strive to keep STOQWISE reliable, but uninterrupted operation cannot be guaranteed due to internet outages, maintenance, or third-party infrastructure issues (including hosting, Firebase, Google Gemini, and mobile telecom carriers). Offline queued actions are stored in your device&apos;s browser storage until synced; clearing browser data before syncing may erase unsynced drafts. Companies should export periodic backups of critical records using the built-in Excel export feature.
+                We strive to keep STOQWISE reliable, but uninterrupted operation cannot be guaranteed due to internet outages, maintenance, or third-party infrastructure issues (including hosting, Firebase, Google Gemini, and mobile telecom carriers). Offline queued registrations are stored in your device&apos;s browser storage with a temporary local reference (such as <span className="font-mono text-xs">TEMP-xxxx</span>) until synced; when internet connectivity returns, STOQWISE automatically syncs the record and assigns a permanent unique 6-character waybill code based on the parcel count. Staff should provide customers with the final synced permanent waybill code rather than the temporary offline reference. Clearing browser data before syncing may erase unsynced drafts. Companies should export periodic backups of critical records using the built-in Excel export feature.
               </p>
             </section>
 

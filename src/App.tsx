@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
-import { SyncProvider } from './context/SyncContext';
+import { SyncProvider, useSync } from './context/SyncContext';
 import { Navbar } from './components/Navbar';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
 import { ConsignmentListView } from './components/ConsignmentListView';
-import { StockkeeperDeskView } from './components/StockkeeperDeskView';
 import { SearchFilterView } from './components/SearchFilterView';
 import { CollectionsView } from './components/CollectionsView';
 import { DamagedView } from './components/DamagedView';
@@ -17,7 +16,6 @@ import { WorldSearchView } from './components/WorldSearchView';
 import { ManagementView } from './components/ManagementView';
 import { StorekeeperToolsView } from './components/StorekeeperToolsView';
 import { AuthView } from './components/AuthView';
-import { CustomerWaybillPortal } from './components/CustomerWaybillPortal';
 import { ConsignmentRegistrationModal } from './components/ConsignmentRegistrationModal';
 import { ConsignmentDetailModal } from './components/ConsignmentDetailModal';
 import { CollectionModal } from './components/CollectionModal';
@@ -29,17 +27,16 @@ import { TermsOfServiceView } from './components/TermsOfServiceView';
 import { PrivacyPolicyView } from './components/PrivacyPolicyView';
 import { AboutUsView } from './components/AboutUsView';
 import { PolicyUpdateModal } from './components/PolicyUpdateModal';
-import { ModalPortal } from './components/ModalPortal';
 import { SubscriptionView } from './components/SubscriptionView';
 import { ReferralPortalView } from './components/ReferralPortalView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { AutomatedMessageView } from './components/AutomatedMessageView';
+import { AiAssistantView } from './components/AiAssistantView';
 import { GatewayApp } from './components/gateway/GatewayApp';
 import { OfflineIndicator } from './hooks/usePWAInstall';
 import { Consignment, CURRENT_POLICY_VERSIONS } from './types';
 import {
   CONSIGNMENT_MODAL_OPEN_KEY,
-  PORTAL_MODAL_OPEN_KEY,
   removeSessionKey,
 } from './utils/formDraftStorage';
 import { isPlaceholderAddress } from './utils/collectionAddressUtils';
@@ -53,6 +50,7 @@ const MainLayout: React.FC = () => {
       window.location.hostname.toLowerCase().startsWith('admin.'));
 
   const { user, company, subscription, isLoading, logout } = useAuth();
+  const { lastSyncedCodeUpdates, dismissSyncedCodeUpdates } = useSync();
 
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
   const [managementInitialTab, setManagementInitialTab] = useState<
@@ -70,21 +68,12 @@ const MainLayout: React.FC = () => {
       return false;
     }
   });
-  const [isCustomerPortalOpen, setIsCustomerPortalOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return window.sessionStorage.getItem(PORTAL_MODAL_OPEN_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
   const [selectedConsignment, setSelectedConsignment] = useState<Consignment | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isCollectionModalOpen, setIsCollectionModalOpen] = useState(false);
   const [isDamageModalOpen, setIsDamageModalOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
 
-  const [portalInitialCode, setPortalInitialCode] = useState<string>('');
   const [initialReferralCode, setInitialReferralCode] = useState<string>('');
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>(() => {
     if (typeof window !== 'undefined') {
@@ -139,20 +128,6 @@ const MainLayout: React.FC = () => {
       if (isRegisterRoute) {
         setAuthInitialMode('register');
       }
-
-      const codeFromUrl = params.get('register') || params.get('company') || params.get('code');
-      if (codeFromUrl && !isRegisterRoute) {
-        setPortalInitialCode(codeFromUrl.toUpperCase());
-        setIsCustomerPortalOpen(true);
-      } else if (
-        !isRegisterRoute &&
-        (pathname === '/portal' ||
-          pathname === '/portal/' ||
-          params.has('portal') ||
-          params.has('customer'))
-      ) {
-        setIsCustomerPortalOpen(true);
-      }
     }
   }, []);
 
@@ -168,19 +143,6 @@ const MainLayout: React.FC = () => {
       // Ignore
     }
   }, [isRegisterModalOpen]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      if (isCustomerPortalOpen) {
-        window.sessionStorage.setItem(PORTAL_MODAL_OPEN_KEY, '1');
-      } else {
-        removeSessionKey(PORTAL_MODAL_OPEN_KEY);
-      }
-    } catch {
-      // Ignore
-    }
-  }, [isCustomerPortalOpen]);
 
   // Whenever an authenticated user is loaded, verify their policy acceptance status on the server
   useEffect(() => {
@@ -278,41 +240,12 @@ const MainLayout: React.FC = () => {
     return <AboutUsView onBack={handleBackFromLegal} />;
   }
 
-  // Standalone Customer Waybill Portal (Accessible by public/customers without logging in)
-  if (isCustomerPortalOpen && !user) {
-    return (
-      <CustomerWaybillPortal
-        isStandalone={true}
-        initialCompanyCode={portalInitialCode}
-        onRegisterCompany={() => {
-          setIsCustomerPortalOpen(false);
-          setAuthInitialMode('register');
-          if (window.history && window.history.pushState) {
-            window.history.pushState({}, '', '/register');
-          }
-        }}
-        onClose={() => {
-          setIsCustomerPortalOpen(false);
-          if (window.history && window.history.pushState) {
-            window.history.pushState({}, '', '/');
-          }
-        }}
-      />
-    );
-  }
-
   // Mandatory Authentication enforcement: If no user, show public homepage with login/registration
   if (!user) {
     return (
       <AuthView
         initialMode={authInitialMode}
         initialReferralCode={initialReferralCode}
-        onOpenCustomerPortal={() => {
-          setIsCustomerPortalOpen(true);
-          if (window.history && window.history.pushState) {
-            window.history.pushState({}, '', '/portal');
-          }
-        }}
         onNavigateToPolicy={(doc, fromRegister) => {
           setLegalReturnToRegister(!!fromRegister);
           setActiveLegalDoc(doc);
@@ -352,7 +285,6 @@ const MainLayout: React.FC = () => {
         onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
         selectedBranchId={selectedBranchId}
         onSelectBranch={setSelectedBranchId}
-        onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
         isNotificationsActive={currentTab === 'notifications'}
         onOpenNotifications={() => {
           setCurrentTab('notifications');
@@ -366,7 +298,6 @@ const MainLayout: React.FC = () => {
           currentTab={currentTab}
           onSelectTab={setCurrentTab}
           onOpenRegisterModal={() => setIsRegisterModalOpen(true)}
-          onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
           isMobileOpen={isMobileMenuOpen}
           onCloseMobile={() => setIsMobileMenuOpen(false)}
         />
@@ -374,6 +305,35 @@ const MainLayout: React.FC = () => {
         {/* Main Content Area */}
         <main className="flex-1 min-w-0 flex flex-col overflow-x-hidden">
           <div className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+            {lastSyncedCodeUpdates.length > 0 && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-950"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-bold text-xs sm:text-sm">
+                    Offline waybill{lastSyncedCodeUpdates.length > 1 ? 's' : ''} synced with permanent code{lastSyncedCodeUpdates.length > 1 ? 's' : ''}
+                  </p>
+                  <p className="text-emerald-800">
+                    {lastSyncedCodeUpdates.map((u, idx) => (
+                      <span key={`${u.tempCode}-${u.permanentCode}`}>
+                        {idx > 0 ? ', ' : ''}
+                        <strong className="font-mono">{u.tempCode}</strong> → <strong className="font-mono">{u.permanentCode}</strong>
+                      </span>
+                    ))}
+                    . Share the new permanent code with customers.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissSyncedCodeUpdates}
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Got it
+                </button>
+              </div>
+            )}
             {subscription && (subscription.isSuspended || subscription.isReadOnlyExpired || (subscription.effectiveStatus === 'trial' && subscription.daysRemaining <= 3)) && currentTab !== 'billing' && (
               <div
                 className={`mb-5 rounded-2xl border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
@@ -446,15 +406,6 @@ const MainLayout: React.FC = () => {
             />
           )}
 
-          {currentTab === 'stockkeeper_desk' && (
-            <StockkeeperDeskView
-              onSelectConsignment={handleInspectConsignment}
-              selectedBranchId={selectedBranchId}
-              onOpenCustomerPortal={() => setIsCustomerPortalOpen(true)}
-              onOpenWhatsApp={handleOpenWhatsApp}
-            />
-          )}
-
           {currentTab === 'consignments' && (
             <ConsignmentListView
               onSelectConsignment={handleInspectConsignment}
@@ -478,7 +429,9 @@ const MainLayout: React.FC = () => {
             />
           )}
 
-          {currentTab === 'storekeeper_tools' && <StorekeeperToolsView />}
+          {currentTab === 'storekeeper_tools' && (
+            <StorekeeperToolsView />
+          )}
 
           {currentTab === 'damaged' && (
             <DamagedView
@@ -516,6 +469,8 @@ const MainLayout: React.FC = () => {
             />
           )}
 
+          {currentTab === 'ai_assistant' && <AiAssistantView />}
+
           {currentTab === 'notifications' && <NotificationsView />}
 
               {currentTab === 'management' && <ManagementView initialTab={managementInitialTab} />}
@@ -537,26 +492,6 @@ const MainLayout: React.FC = () => {
           }
         }}
       />
-
-      {isCustomerPortalOpen && (
-        <ModalPortal closeOnEscape={false} onClose={() => setIsCustomerPortalOpen(false)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] min-h-0 overflow-y-auto overscroll-contain touch-pan-y rounded-none sm:rounded-3xl"
-            >
-              <CustomerWaybillPortal
-                initialCompanyCode={company?.code || portalInitialCode || ''}
-                onClose={() => setIsCustomerPortalOpen(false)}
-              />
-            </div>
-          </div>
-        </ModalPortal>
-      )}
 
       <ConsignmentDetailModal
         consignment={selectedConsignment}

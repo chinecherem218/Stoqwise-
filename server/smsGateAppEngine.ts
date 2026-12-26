@@ -15,6 +15,7 @@ import {
 import type {
   Consignment,
   SmsCompanySettings,
+  SmsGatewayApkInfo,
   SmsGatewayConfigSummary,
   SmsGatewayDashboardData,
   SmsGatewayLogRecord,
@@ -41,6 +42,10 @@ import {
   timingSafeEqualStrings,
   validateWebhookUrl,
 } from './gatewaySecurity.ts';
+import {
+  getCapcom6ApkInfo,
+  getCapcom6HostedApkPath,
+} from './capcom6GatewayHosting.ts';
 import { validateAndNormalizeSmsPhone } from './smsEngine.ts';
 
 const SMS_GATE_CLOUD_BASE = (
@@ -49,18 +54,21 @@ const SMS_GATE_CLOUD_BASE = (
   .trim()
   .replace(/\/+$/, '');
 
-const OFFICIAL_CAPCOM_APK_URL =
-  'https://github.com/capcom6/android-sms-gateway/releases/latest';
+const DIRECT_SMS_GATEWAY_DOWNLOAD_URL = '/api/sms-gateway/download-apk';
 
 const OLD_DEFAULT_ARRIVAL_TEMPLATE =
   'Hello {{customer_name}}, your parcel ({{waybill_number}}) has arrived at {{company_name}} - {{branch_name}} ({{branch_address}}). Transport: {{transportation_price}}, Storekeeping: {{storekeeping_price}}. Call {{branch_phone}} for collection.';
 
+export function getLocalSmsGatewayApkPath(): string | null {
+  return getCapcom6HostedApkPath();
+}
+
 export function isLocalApkAvailable(): boolean {
-  const candidates = [
-    path.resolve(process.cwd(), 'public', 'Stoqwise-SMS.apk'),
-    path.resolve(process.cwd(), 'dist', 'Stoqwise-SMS.apk'),
-  ];
-  return candidates.some((p) => fs.existsSync(p));
+  return Boolean(getCapcom6HostedApkPath());
+}
+
+export async function getDirectSmsGatewayApkInfo(): Promise<SmsGatewayApkInfo> {
+  return getCapcom6ApkInfo();
 }
 
 function buildBasicAuthHeader(username: string, password: string): string {
@@ -551,13 +559,16 @@ export const smsGateAppEngine = {
       else if (row.status === 'CANCELLED') cancelledCount++;
     }
 
+    const apkInfo = await getDirectSmsGatewayApkInfo();
+
     return {
       config: mapConfigSummary(config, companyId),
       settings,
       templates,
-      localApkAvailable: isLocalApkAvailable(),
-      apkDownloadUrl: '/Stoqwise-SMS.apk',
-      officialApkUrl: OFFICIAL_CAPCOM_APK_URL,
+      localApkAvailable: apkInfo.available,
+      apkDownloadUrl: DIRECT_SMS_GATEWAY_DOWNLOAD_URL,
+      officialApkUrl: DIRECT_SMS_GATEWAY_DOWNLOAD_URL,
+      apkInfo,
       hqAddressMissing,
       branchesMissingAddress,
       stats: {
@@ -1449,5 +1460,240 @@ export const smsGateAppEngine = {
     }
 
     return { statusCode: 200, ok: true, matched: true };
+  },
+
+  async getAdminOverview(): Promise<{
+    summary: {
+      totalCompanies: number;
+      connectedCount: number;
+      autoSmsActiveCount: number;
+      errorConnectionsCount: number;
+      disconnectedCount: number;
+      pendingQueueCount: number;
+      sentCount: number;
+      deliveredCount: number;
+      failedCount: number;
+      totalMessages: number;
+      todayMessages: number;
+    };
+    connections: Array<{
+      companyId: string;
+      companyName: string;
+      companyCode: string;
+      state: string;
+      connectionStatus: string;
+      autoSmsEnabled: boolean;
+      usernameMasked: string | null;
+      passwordMasked: string | null;
+      webhookRegistered: boolean;
+      lastConnectedAt: string | null;
+      lastWebhookAt: string | null;
+      lastError: string | null;
+    }>;
+    companyUsage: Array<{
+      companyId: string;
+      companyName: string;
+      companyCode: string;
+      state: string;
+      connectionStatus: string;
+      autoSmsEnabled: boolean;
+      total: number;
+      todayTotal: number;
+      pending: number;
+      sent: number;
+      delivered: number;
+      failed: number;
+      cancelled: number;
+    }>;
+    recentErrors: Array<{
+      id: string;
+      companyName: string;
+      companyCode: string;
+      waybillNumber: string;
+      branchName: string;
+      eventType: string;
+      recipientPhoneMasked: string;
+      contentPrivacyNote: string;
+      failureReason: string;
+      attemptCount: number;
+      updatedAt: string;
+    }>;
+  }> {
+    const [companyRows, configRows, logRows] = await Promise.all([
+      db.select().from(companies),
+      db.select().from(smsGatewayConfigs),
+      db.select().from(smsGatewayLogs).orderBy(desc(smsGatewayLogs.updatedAt)),
+    ]);
+
+    const companyMap = new Map(companyRows.map((c) => [c.id, c]));
+    const configMap = new Map(configRows.map((cfg) => [cfg.companyId, cfg]));
+
+    const maskPhone = (raw: string | null | undefined): string => {
+      const digits = String(raw || '').replace(/[^\d+]/g, '');
+      if (!digits) return '—';
+      if (digits.length <= 6) return '***';
+      return `${digits.slice(0, 4)}****${digits.slice(-3)}`;
+    };
+
+    const lagosDateParts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Lagos',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const toLagosDateKey = (value: string | number | Date): string => {
+      const d = value instanceof Date ? value : new Date(value);
+      if (Number.isNaN(d.getTime())) return '';
+      const parts = lagosDateParts.formatToParts(d);
+      const y = parts.find((p) => p.type === 'year')?.value;
+      const m = parts.find((p) => p.type === 'month')?.value;
+      const day = parts.find((p) => p.type === 'day')?.value;
+      return y && m && day ? `${y}-${m}-${day}` : '';
+    };
+    const todayLagosKey = toLagosDateKey(new Date());
+
+    let connectedCount = 0;
+    let autoSmsActiveCount = 0;
+    let errorConnectionsCount = 0;
+    let disconnectedCount = 0;
+
+    const connections = companyRows
+      .map((c) => {
+        const cfg = configMap.get(c.id);
+        const status = cfg?.connectionStatus || 'disconnected';
+        const autoOn = Boolean(cfg?.autoSmsEnabled && status === 'connected');
+        if (status === 'connected') connectedCount++;
+        else if (status === 'error') errorConnectionsCount++;
+        else disconnectedCount++;
+        if (autoOn) autoSmsActiveCount++;
+
+        return {
+          companyId: c.id,
+          companyName: c.name,
+          companyCode: c.code || '',
+          state: c.state || '',
+          connectionStatus: status,
+          autoSmsEnabled: autoOn,
+          usernameMasked: cfg?.username ? maskSecretValue(cfg.username, 2, 2) : null,
+          passwordMasked: cfg?.passwordMasked || null,
+          webhookRegistered: Boolean(cfg?.webhookRegisteredUrl),
+          lastConnectedAt: cfg?.lastConnectedAt || null,
+          lastWebhookAt: cfg?.lastWebhookAt || null,
+          lastError: cfg?.lastError || null,
+        };
+      })
+      .sort((a, b) => {
+        const rank = (s: string) => (s === 'connected' ? 0 : s === 'error' ? 1 : 2);
+        return rank(a.connectionStatus) - rank(b.connectionStatus) || a.companyName.localeCompare(b.companyName);
+      });
+
+    let pendingQueueCount = 0;
+    let sentCount = 0;
+    let deliveredCount = 0;
+    let failedCount = 0;
+    let todayMessages = 0;
+
+    const usageMap = new Map<
+      string,
+      {
+        total: number;
+        todayTotal: number;
+        pending: number;
+        sent: number;
+        delivered: number;
+        failed: number;
+        cancelled: number;
+      }
+    >();
+
+    for (const row of logRows) {
+      const isToday = toLagosDateKey(row.createdAt) === todayLagosKey;
+      if (isToday) todayMessages++;
+      if (row.status === 'PENDING') pendingQueueCount++;
+      else if (row.status === 'SENT') sentCount++;
+      else if (row.status === 'DELIVERED') deliveredCount++;
+      else if (row.status === 'FAILED') failedCount++;
+
+      const cur = usageMap.get(row.companyId) || {
+        total: 0,
+        todayTotal: 0,
+        pending: 0,
+        sent: 0,
+        delivered: 0,
+        failed: 0,
+        cancelled: 0,
+      };
+      cur.total++;
+      if (isToday) cur.todayTotal++;
+      if (row.status === 'PENDING') cur.pending++;
+      else if (row.status === 'SENT') cur.sent++;
+      else if (row.status === 'DELIVERED') cur.delivered++;
+      else if (row.status === 'FAILED') cur.failed++;
+      else if (row.status === 'CANCELLED' || row.status === 'SKIPPED') cur.cancelled++;
+      usageMap.set(row.companyId, cur);
+    }
+
+    const companyUsage = companyRows
+      .map((c) => {
+        const cfg = configMap.get(c.id);
+        const u = usageMap.get(c.id) || {
+          total: 0,
+          todayTotal: 0,
+          pending: 0,
+          sent: 0,
+          delivered: 0,
+          failed: 0,
+          cancelled: 0,
+        };
+        return {
+          companyId: c.id,
+          companyName: c.name,
+          companyCode: c.code || '',
+          state: c.state || '',
+          connectionStatus: cfg?.connectionStatus || 'disconnected',
+          autoSmsEnabled: Boolean(cfg?.autoSmsEnabled && cfg?.connectionStatus === 'connected'),
+          ...u,
+        };
+      })
+      .sort((a, b) => b.total - a.total || a.companyName.localeCompare(b.companyName));
+
+    const recentErrors = logRows
+      .filter((row) => row.status === 'FAILED')
+      .slice(0, 50)
+      .map((row) => {
+        const comp = companyMap.get(row.companyId);
+        return {
+          id: row.id,
+          companyName: comp?.name || 'Unknown Company',
+          companyCode: comp?.code || '',
+          waybillNumber: row.waybillNumber,
+          branchName: row.branchName || '—',
+          eventType: row.eventType,
+          recipientPhoneMasked: maskPhone(row.recipientPhone),
+          contentPrivacyNote: 'Message body hidden for privacy',
+          failureReason: row.errorMessage || 'Phone or SIM card failed to send SMS.',
+          attemptCount: row.attemptCount || 1,
+          updatedAt: row.updatedAt,
+        };
+      });
+
+    return {
+      summary: {
+        totalCompanies: companyRows.length,
+        connectedCount,
+        autoSmsActiveCount,
+        errorConnectionsCount,
+        disconnectedCount,
+        pendingQueueCount,
+        sentCount,
+        deliveredCount,
+        failedCount,
+        totalMessages: logRows.length,
+        todayMessages,
+      },
+      connections,
+      companyUsage,
+      recentErrors,
+    };
   },
 };

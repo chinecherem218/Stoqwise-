@@ -16,9 +16,18 @@ import { adminAuth } from './src/lib/firebase-admin.ts';
 import { isValidConsignmentCode } from './server/codeGenerator.ts';
 import { smsEngine } from './server/smsEngine.ts';
 import { automateEngine } from './server/automateEngine.ts';
-import { smsGateAppEngine } from './server/smsGateAppEngine.ts';
+import {
+  getDirectSmsGatewayApkInfo,
+  getLocalSmsGatewayApkPath,
+  smsGateAppEngine,
+} from './server/smsGateAppEngine.ts';
+import {
+  checkAndSyncCapcom6Update,
+  getCapcom6LicenseText,
+} from './server/capcom6GatewayHosting.ts';
 import { gatewayEngine } from './server/gatewayEngine.ts';
 import { registerGatewayRoutes } from './server/gatewayRoutes.ts';
+import { registerAiAssistantRoutes } from './server/aiAssistant/routes.ts';
 import { User, UserRole, UserPermissions, Branch, Company, CompanySubscriptionInfo, SmsEventType, SmsSenderApprovalStatus, CURRENT_POLICY_VERSIONS } from './src/types.ts';
 import {
   isHeadquartersBranch,
@@ -37,6 +46,7 @@ import type {
 import {
   resolveLatestMainStoqwiseApkRelease,
   streamGithubAssetById,
+  streamGithubReleaseApk,
 } from './server/githubReleaseService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -262,8 +272,14 @@ async function requireScanAuth(req: Request, res: Response, next: NextFunction) 
 
   try {
     let user: User | undefined;
+    let companyAuth: Awaited<ReturnType<typeof stoqwiseDb.getCompanyAndSubscription>>;
     if (headerUserId && headerCompanyId) {
-      user = await stoqwiseDb.getUserById(headerUserId);
+      const [fetchedUser, fetchedCompanyAuth] = await Promise.all([
+        stoqwiseDb.getUserById(headerUserId),
+        stoqwiseDb.getCompanyAndSubscription(headerCompanyId),
+      ]);
+      user = fetchedUser;
+      companyAuth = fetchedCompanyAuth;
       if (!user || user.companyId !== headerCompanyId || user.status === 'inactive') {
         return res.status(401).json({ error: 'Invalid or inactive session. Please log in again.' });
       }
@@ -275,11 +291,11 @@ async function requireScanAuth(req: Request, res: Response, next: NextFunction) 
       if (!user || user.status === 'inactive') {
         return res.status(401).json({ error: 'No active STOQWISE account matches this session.' });
       }
+      companyAuth = await stoqwiseDb.getCompanyAndSubscription(user.companyId);
     } else {
       return res.status(401).json({ error: 'Authentication required. Please log in.' });
     }
 
-    const companyAuth = await stoqwiseDb.getCompanyAndSubscription(user.companyId);
     if (!companyAuth?.company) {
       return res.status(401).json({ error: 'Associated company account not found.' });
     }
@@ -1306,7 +1322,10 @@ app.post('/api/consignments', requireAuth, requireActiveSubscription, async (req
         storageLocation: storageLocation ? storageLocation.trim() : 'Storehouse Floor',
         description: description || '',
         photos: photos || [],
-        customCode,
+        customCode:
+          typeof customCode === 'string' && !customCode.trim().toUpperCase().startsWith('TEMP-')
+            ? customCode
+            : undefined,
         isDamaged: !!isDamaged,
         damageNotes: damageNotes || '',
         damagePhotos: damagePhotos || [],
@@ -1843,7 +1862,7 @@ app.post(
           action: 'AI_WAYBILL_SCANNED',
           entityType: 'CONSIGNMENT',
           entityId: user.companyId,
-          details: `ScanCore v2 (${result.payload.model}, passes=${result.payload.passesCompleted}, verified=${result.payload.verified}, ocr=${result.payload.ocrUsed}, conf=${result.payload.confidence}, fields=${result.payload.populatedCount}, conflicts=${result.payload.conflictsCount}, cached=${result.payload.cached}, aiMs=${result.payload.aiMs}, ocrMs=${result.payload.ocrMs ?? 0})`,
+          details: `ScanCore v2 (${result.payload.model}, passes=${result.payload.passesCompleted}, verified=${result.payload.verified}, conf=${result.payload.confidence}, fields=${result.payload.populatedCount}, cached=${result.payload.cached}, aiMs=${result.payload.aiMs}, totalMs=${result.payload.serverTotalMs ?? result.payload.aiMs})`,
         })
         .catch(() => {});
 
@@ -1869,6 +1888,7 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
 
     const results: any[] = [];
     const localIdMap = new Map<string, string>();
+    const localCodeMap = new Map<string, string>();
 
     const resolveTargetId = (rawId?: string): string => {
       const s = String(rawId || '').trim();
@@ -1890,45 +1910,65 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
               ? payload.storekeepingPaymentStatus
               : undefined;
 
+          const {
+            localId: _localId,
+            localTempCode: rawLocalTempCode,
+            tempId: _tempId,
+            code: _ignoredCode,
+            customCode: rawCustomCode,
+            ...cleanCreatePayload
+          } = payload || {};
+          const safeCustomCode =
+            typeof rawCustomCode === 'string' &&
+            rawCustomCode.trim() &&
+            !rawCustomCode.trim().toUpperCase().startsWith('TEMP-')
+              ? rawCustomCode.trim().toUpperCase()
+              : undefined;
+
           const createRes = await runIdempotentConsignmentCreate(
             user.companyId,
             typeof clientOpId === 'string' ? clientOpId : undefined,
             () =>
               stoqwiseDb.createConsignment({
-                ...payload,
+                ...cleanCreatePayload,
+                customCode: safeCustomCode,
                 companyId: user.companyId,
-                branchId: payload?.branchId || user.branchId || '',
-                originBranchId: payload?.originBranchId || payload?.branchId || user.branchId || undefined,
+                branchId: cleanCreatePayload?.branchId || user.branchId || '',
+                originBranchId: cleanCreatePayload?.originBranchId || cleanCreatePayload?.branchId || user.branchId || undefined,
                 registeredByUserId: user.id,
                 registeredByName: user.fullName,
-                driverName: payload?.driverName ? String(payload.driverName).trim() : '',
-                driverPhone: payload?.driverPhone ? String(payload.driverPhone).trim() : '',
-                vehicleNumber: payload?.vehicleNumber ? String(payload.vehicleNumber).trim().toUpperCase() : '',
+                driverName: cleanCreatePayload?.driverName ? String(cleanCreatePayload.driverName).trim() : '',
+                driverPhone: cleanCreatePayload?.driverPhone ? String(cleanCreatePayload.driverPhone).trim() : '',
+                vehicleNumber: cleanCreatePayload?.vehicleNumber ? String(cleanCreatePayload.vehicleNumber).trim().toUpperCase() : '',
                 waybillPaymentStatus: validWaybillStatus,
                 waybillPrice:
                   validWaybillStatus &&
-                  payload?.waybillPrice !== undefined &&
-                  payload?.waybillPrice !== null &&
-                  payload?.waybillPrice !== '' &&
-                  !isNaN(Number(payload.waybillPrice))
-                    ? Number(payload.waybillPrice)
+                  cleanCreatePayload?.waybillPrice !== undefined &&
+                  cleanCreatePayload?.waybillPrice !== null &&
+                  cleanCreatePayload?.waybillPrice !== '' &&
+                  !isNaN(Number(cleanCreatePayload.waybillPrice))
+                    ? Number(cleanCreatePayload.waybillPrice)
                     : undefined,
                 storekeepingPaymentStatus: validStorekeepingStatus,
                 storekeepingPrice:
                   validStorekeepingStatus &&
-                  payload?.storekeepingPrice !== undefined &&
-                  payload?.storekeepingPrice !== null &&
-                  payload?.storekeepingPrice !== '' &&
-                  !isNaN(Number(payload.storekeepingPrice))
-                    ? Number(payload.storekeepingPrice)
+                  cleanCreatePayload?.storekeepingPrice !== undefined &&
+                  cleanCreatePayload?.storekeepingPrice !== null &&
+                  cleanCreatePayload?.storekeepingPrice !== '' &&
+                  !isNaN(Number(cleanCreatePayload.storekeepingPrice))
+                    ? Number(cleanCreatePayload.storekeepingPrice)
                     : undefined,
               })
           );
 
+          const localTempCode = typeof rawLocalTempCode === 'string' ? rawLocalTempCode.trim() : '';
           if (createRes.success && createRes.consignment) {
             const tempIds = [payload?.localId, payload?.tempId, op.id].filter(Boolean).map(String);
             for (const tid of tempIds) {
               localIdMap.set(tid, createRes.consignment.id);
+            }
+            if (localTempCode && createRes.consignment.code) {
+              localCodeMap.set(localTempCode, createRes.consignment.code);
             }
             void smsGateAppEngine
               .handleParcelRegistration({
@@ -1946,6 +1986,8 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
             status: createRes.success ? 'synced' : 'failed',
             consignment: createRes.consignment,
             resolvedId: createRes.consignment?.id,
+            localTempCode: localTempCode || undefined,
+            resolvedCode: createRes.consignment?.code,
             error: createRes.error,
           });
         } else if (opType === 'record_collection') {
@@ -2051,6 +2093,7 @@ app.post('/api/sync/batch', requireAuth, requireActiveSubscription, async (req: 
       processedCount: results.length,
       results,
       resolvedIdMap: Object.fromEntries(localIdMap),
+      resolvedCodeMap: Object.fromEntries(localCodeMap),
       freshConsignments,
       freshStats,
     });
@@ -2132,120 +2175,6 @@ app.get('/api/public/trial-config', async (_req: Request, res: Response) => {
     return res.json({ success: true, trialDays: settings.trialDays });
   } catch (err) {
     return handleRouteError(res, err, 'Unable to load trial configuration.');
-  }
-});
-
-// Public Company Lookup (for customer pre-registration portal, unauthenticated)
-// Only returns a single company when its exact valid Company Code is entered.
-// CRITICAL: Never report 404 when the database connection or query fails (returns 503 via handleRouteError).
-app.get('/api/public/company/:code', async (req: Request, res: Response) => {
-  try {
-    const code = (req.params.code || '').trim();
-    if (!code) {
-      return res.status(400).json({ error: 'Company code is required.' });
-    }
-
-    const company = await stoqwiseDb.getCompanyByCode(code);
-    if (!company) {
-      return res.status(404).json({ error: `Transport company with code '${code}' not found.` });
-    }
-
-    const branches = await stoqwiseDb.getBranches(company.id);
-    return res.json({
-      success: true,
-      company: {
-        id: company.id,
-        name: company.name,
-        code: company.code || '',
-        contactPhone: company.contactPhone,
-        contactEmail: company.contactEmail,
-        state: company.state,
-        address: company.address,
-      },
-      branches: branches.map((b) => ({
-        id: b.id,
-        name: b.name,
-        code: b.code,
-        state: b.state,
-        address: b.address,
-        phone: b.phone,
-      })),
-    });
-  } catch (err) {
-    return handleRouteError(res, err, 'Unable to verify transport company code right now.');
-  }
-});
-
-// Customer-Initiated Waybill Submission (Public, unauthenticated)
-app.post('/api/public/waybills', async (req: Request, res: Response) => {
-  try {
-    const {
-      companyCode,
-      senderName,
-      senderPhone,
-      receiverName,
-      receiverPhone,
-      description,
-      parcelCount,
-      fromCity,
-      toCity,
-      photos,
-    } = req.body;
-
-    if (!companyCode) {
-      return res.status(400).json({ error: 'Company code is required.' });
-    }
-    if (!description || !description.trim()) {
-      return res.status(400).json({ error: 'Description of goods is required.' });
-    }
-    if (!fromCity || !fromCity.trim() || !toCity || !toCity.trim()) {
-      return res.status(400).json({ error: 'Origin (FROM) and Destination (TO) are required.' });
-    }
-
-    const targetCompany = await stoqwiseDb.getCompanyByCode(companyCode.trim());
-    if (!targetCompany) {
-      return res.status(404).json({ error: `Transport company with code '${companyCode.trim()}' not found.` });
-    }
-    const subInfo = await stoqwiseDb.getCompanySubscriptionInfo(targetCompany.id);
-    if (!subInfo || !subInfo.hasFullAccess) {
-      return res.status(403).json({
-        error: subInfo?.isSuspended
-          ? 'This transport company account is currently suspended.'
-          : 'This transport company’s STOQWISE subscription is currently inactive and cannot accept new pre-registrations.',
-      });
-    }
-
-    const count = parseInt(String(parcelCount), 10);
-    if (!parcelCount || isNaN(count) || count < 1 || !Number.isInteger(count)) {
-      return res.status(400).json({ error: 'Please enter a valid positive number of parcels (e.g. 1, 2, 5).' });
-    }
-
-    const result = await stoqwiseDb.createCustomerWaybill({
-      companyCode: companyCode.trim(),
-      senderName: senderName ? senderName.trim() : '',
-      senderPhone: senderPhone ? senderPhone.trim() : '',
-      receiverName: receiverName ? receiverName.trim() : '',
-      receiverPhone: receiverPhone ? receiverPhone.trim() : '',
-      description: description.trim(),
-      parcelCount: count,
-      fromCity: fromCity.trim(),
-      toCity: toCity.trim(),
-      photos: Array.isArray(photos) ? photos : [],
-    });
-
-    if (!result.success) {
-      const status = result.error?.toLowerCase().includes('not found') ? 404 : 400;
-      return res.status(status).json({ error: result.error });
-    }
-
-    return res.json({
-      success: true,
-      consignment: result.consignment,
-      company: result.company,
-      message: 'Waybill pre-registered successfully. Present your Waybill Code at the station.',
-    });
-  } catch (err) {
-    return handleRouteError(res, err, 'Server error creating customer waybill.');
   }
 });
 
@@ -2337,67 +2266,6 @@ app.post('/api/consignments/:id/confirm-arrival', requireAuth, requireActiveSubs
     return res.json({ success: true, consignment: result.consignment });
   } catch (err) {
     return handleRouteError(res, err, 'Failed to confirm arrival.');
-  }
-});
-
-// Storekeeper Physical Acceptance, Corrections & Storage from Stockkeeper Desk
-app.post('/api/consignments/:id/accept-and-store', requireAuth, requireActiveSubscription, async (req: Request, res: Response) => {
-  try {
-    const user = (req as any).user as User;
-    if (!user.permissions.canRegister && !user.permissions.canEdit) {
-      return res.status(403).json({ error: 'Permission denied to process consignment intake.' });
-    }
-
-    const {
-      action,
-      actualParcelCount,
-      description,
-      senderName,
-      senderPhone,
-      receiverName,
-      receiverPhone,
-      driverName,
-      driverPhone,
-      vehicleNumber,
-      storageLocation,
-      originBranchId,
-      destinationBranchId,
-      isDamaged,
-      damageNotes,
-    } = req.body;
-
-    const result = await stoqwiseDb.acceptAndStoreConsignment(
-      req.params.id,
-      user.companyId,
-      {
-        action: action || 'store',
-        actualParcelCount,
-        description,
-        senderName,
-        senderPhone,
-        receiverName,
-        receiverPhone,
-        driverName,
-        driverPhone,
-        vehicleNumber,
-        storageLocation,
-        branchId: originBranchId || user.branchId || '',
-        originBranchId,
-        destinationBranchId,
-        isDamaged,
-        damageNotes,
-      },
-      user.id,
-      user.fullName
-    );
-
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-
-    return res.json({ success: true, consignment: result.consignment });
-  } catch (err) {
-    return handleRouteError(res, err, 'Failed to process consignment intake.');
   }
 });
 
@@ -3621,21 +3489,73 @@ app.get(
   handleDirectMainApkDownload
 );
 
-app.get('/Stoqwise-SMS.apk', (_req: Request, res: Response) => {
-  const candidates = [
-    path.resolve(__dirname, 'public', 'Stoqwise-SMS.apk'),
-    path.resolve(__dirname, 'dist', 'Stoqwise-SMS.apk'),
-  ];
-  const apkPath = candidates.find((p) => fs.existsSync(p));
-  if (!apkPath) {
-    return res.status(404).json({
-      error: 'Stoqwise-SMS.apk has not been placed in public/ yet.',
-    });
+const handleDirectSmsGatewayApkDownload = async (_req: Request, res: Response) => {
+  try {
+    const apkPath = getLocalSmsGatewayApkPath();
+    const apkInfo = await getDirectSmsGatewayApkInfo();
+
+    if (!apkPath || !apkInfo.available) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(404).json({
+        error: 'The STOQWISE-hosted Capcom6 Android SMS Gateway APK is temporarily unavailable.',
+      });
+    }
+
+    const stat = fs.statSync(apkPath);
+    const safeDownloadName = (apkInfo.fileName || 'capcom6-sms-gateway.apk').replace(/[^A-Za-z0-9._-]/g, '_');
+
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Apk-Source', 'capcom6_stoqwise_hosted');
+    res.setHeader('X-App-Package', apkInfo.packageId);
+    res.setHeader('X-App-Version', apkInfo.versionName);
+    if (apkInfo.sha256) {
+      res.setHeader('X-Apk-Sha256', apkInfo.sha256);
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return fs.createReadStream(apkPath).pipe(res);
+  } catch (err) {
+    if (!res.headersSent) {
+      return handleRouteError(res, err, 'Unable to download the Capcom6 Android SMS Gateway APK right now.');
+    }
   }
-  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-  res.setHeader('Content-Disposition', 'attachment; filename="Stoqwise-SMS.apk"');
-  return res.sendFile(apkPath);
+};
+
+app.get('/api/sms-gateway/apk-info', async (_req: Request, res: Response) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const apkInfo = await getDirectSmsGatewayApkInfo();
+    return res.json({ success: true, apkInfo });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to load Android SMS Gateway package details.');
+  }
 });
+
+app.get('/api/sms-gateway/license', (_req: Request, res: Response) => {
+  const licenseText = getCapcom6LicenseText();
+  if (!licenseText) {
+    return res.status(404).type('text/plain').send('Apache-2.0 license notice file not found.');
+  }
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  return res.send(licenseText);
+});
+
+app.post('/api/admin/sms-gateway/check-update', requirePlatformAdmin, async (_req: Request, res: Response) => {
+  try {
+    const result = await checkAndSyncCapcom6Update();
+    const apkInfo = await getDirectSmsGatewayApkInfo();
+    return res.json({ success: true, ...result, apkInfo });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to check for Capcom6 SMS Gateway updates.');
+  }
+});
+
+app.get(
+  ['/api/sms-gateway/download-apk', '/Stoqwise-SMS.apk'],
+  handleDirectSmsGatewayApkDownload
+);
 
 app.get('/api/sms-gateway/dashboard', requireAuth, requireNotSuspended, async (req: Request, res: Response) => {
   try {
@@ -3836,10 +3756,10 @@ app.post('/api/sms-gateway/webhook/:companyId', async (req: Request, res: Respon
 
 app.get('/api/admin/sms-centre/overview', requirePlatformAdmin, async (_req: Request, res: Response) => {
   try {
-    const data = await smsEngine.getAdminSmsOverview(true);
+    const data = await smsGateAppEngine.getAdminOverview();
     return res.json({ success: true, ...data });
   } catch (err) {
-    return handleRouteError(res, err, 'Failed to load platform SMS Centre monitor.');
+    return handleRouteError(res, err, 'Failed to load Automated Message platform monitor.');
   }
 });
 
@@ -3881,6 +3801,11 @@ app.put('/api/admin/sms-centre/sender-applications/:id', requirePlatformAdmin, a
 // STOQWISE SMS GATEWAY PLATFORM & PUBLIC REST API
 // ==========================================
 registerGatewayRoutes(app, { requirePlatformAdmin, getRequestBaseUrl });
+
+// ==========================================
+// STOQWISE AI ASSISTANT (MODULAR PROVIDER)
+// ==========================================
+registerAiAssistantRoutes(app, { requireAuth: requireScanAuth, requireNotSuspended });
 
 // ==========================================
 // VITE DEV SERVER / PRODUCTION STATIC SERVE
@@ -3927,11 +3852,31 @@ async function startServer() {
       app.use(
         express.static(distPath, {
           index: false,
-          maxAge: '1d',
+          setHeaders: (res, filePath) => {
+            const normalized = filePath.replace(/\\/g, '/');
+            if (
+              normalized.endsWith('/index.html') ||
+              normalized.endsWith('/sw.js') ||
+              normalized.endsWith('/registerSW.js') ||
+              normalized.endsWith('/manifest.webmanifest') ||
+              normalized.endsWith('/version.json')
+            ) {
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            } else if (/\/assets\/.+-[A-Za-z0-9_-]{6,}\.(js|css|woff2?|png|jpe?g|svg|webp)$/i.test(normalized)) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else if (normalized.endsWith('/robots.txt') || normalized.endsWith('/sitemap.xml') || normalized.endsWith('/llms.txt')) {
+              res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
+            } else {
+              res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
+            }
+          },
         })
       );
 
-      const sendSpaIndex = (_req: Request, res: Response) => {
+      const sendSpaIndex = (req: Request, res: Response) => {
+        if (req.path.startsWith('/api/')) {
+          return res.status(404).json({ error: 'API endpoint not found.' });
+        }
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.sendFile(indexHtmlPath);
       };

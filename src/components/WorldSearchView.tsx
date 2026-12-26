@@ -365,7 +365,7 @@ export const WorldSearchView: React.FC<WorldSearchViewProps> = ({ onNavigateToBi
                   <div>
                     <span className="text-slate-500 block">Current Status</span>
                     <span className="font-bold text-[#101C36] capitalize mt-0.5 block">
-                      {result.status ? result.status.replace(/_/g, ' ') : 'Not provided'}
+                      {result.status ? (result.status === 'dispatched' ? 'in storage' : result.status.replace(/_/g, ' ')) : 'Not provided'}
                     </span>
                   </div>
                   <div>

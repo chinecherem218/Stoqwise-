@@ -28,6 +28,7 @@ export const companies = pgTable('companies', {
   referredByCode: text('referred_by_code'),
   referredByUsername: text('referred_by_username'),
   aiScannerEnabled: boolean('ai_scanner_enabled').notNull().default(true),
+  customerTrackingEnabled: boolean('customer_tracking_enabled').notNull().default(true),
   createdAt: text('created_at').notNull(),
 });
 
@@ -1131,4 +1132,76 @@ export const smsGatewayLogs = pgTable('sms_gateway_logs', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+// ==========================================
+// STOQWISE AI ASSISTANT (PROVIDER-MODULAR)
+// ==========================================
+
+export const aiConversations = pgTable('ai_conversations', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  title: text('title').notNull().default('New Conversation'),
+  provider: text('provider').notNull().default('gemini'),
+  model: text('model').notNull().default('gemini-helium'),
+  lastInteractionId: text('last_interaction_id'),
+  messageCount: integer('message_count').notNull().default(0),
+  lastMessagePreview: text('last_message_preview'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const aiMessages = pgTable('ai_messages', {
+  id: text('id').primaryKey(),
+  conversationId: text('conversation_id')
+    .notNull()
+    .references(() => aiConversations.id, { onDelete: 'cascade' }),
+  companyId: text('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  role: text('role').notNull(), // user | assistant
+  content: text('content').notNull(),
+  attachmentsJson: text('attachments_json'),
+  sourcesJson: text('sources_json'),
+  interactionId: text('interaction_id'),
+  provider: text('provider'),
+  model: text('model'),
+  inputTokens: integer('input_tokens'),
+  outputTokens: integer('output_tokens'),
+  latencyMs: integer('latency_ms'),
+  usedWebSearch: boolean('used_web_search').notNull().default(false),
+  createdAt: text('created_at').notNull(),
+});
+
+export const aiUsageLogs = pgTable('ai_usage_logs', {
+  id: text('id').primaryKey(),
+  companyId: text('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  conversationId: text('conversation_id'),
+  provider: text('provider').notNull(),
+  model: text('model').notNull(),
+  feature: text('feature').notNull(), // chat | transcribe | tts
+  inputChars: integer('input_chars').notNull().default(0),
+  outputChars: integer('output_chars').notNull().default(0),
+  inputTokens: integer('input_tokens'),
+  outputTokens: integer('output_tokens'),
+  attachmentCount: integer('attachment_count').notNull().default(0),
+  usedWebSearch: boolean('used_web_search').notNull().default(false),
+  status: text('status').notNull(), // success | error | rate_limited
+  latencyMs: integer('latency_ms').notNull().default(0),
+  errorCode: text('error_code'),
+  createdAt: text('created_at').notNull(),
+});
+
 

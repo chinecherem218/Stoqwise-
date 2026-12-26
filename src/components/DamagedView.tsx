@@ -43,7 +43,7 @@ export const DamagedView: React.FC<DamagedViewProps> = ({
           <Package className="w-10 h-10 mx-auto text-emerald-500 mb-2" />
           <p className="text-sm font-bold text-[#101C36]">Clean Manifest — No Damaged Parcels</p>
           <p className="text-xs text-slate-500 mt-1">
-            All stored and in-transit parcels are marked in good condition.
+            All stored parcels are marked in good condition.
           </p>
         </div>
       ) : (

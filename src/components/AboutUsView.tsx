@@ -143,9 +143,9 @@ const WORKFLOW_STEPS = [
   },
   {
     code: 'E',
-    title: 'Parcel Collection and Dispatch',
+    title: 'Parcel Collection and Storage Tracking',
     paragraphs: [
-      'STOQWISE helps businesses maintain digital records of parcels that have been collected or dispatched.',
+      'STOQWISE helps businesses maintain digital records of parcels that have been collected or stored.',
       'Storekeepers can use these records to understand which parcels remain in storage and which have already left the facility.',
     ],
   },
@@ -197,9 +197,9 @@ const KEY_FEATURES = [
       'Organize operations around company structures, branches and departments.',
   },
   {
-    title: 'Customer Registration Portal',
+    title: 'Unique Company Identification',
     description:
-      "Customers can register their sender, receiver, and parcel details themselves before visiting the transport company's location—reducing manual entry for storekeepers, cutting queues and waiting times, and making registration more convenient. Submitting information through the portal does not automatically mean a parcel has been physically received or accepted; transport company staff must still handle the physical parcel and complete confirmation.",
+      'Every registered transport company receives a permanent unique company code to keep branches, staff accounts, and parcel records cleanly organized.',
   },
   {
     title: 'Arrival Notifications',
@@ -437,7 +437,7 @@ export const AboutUsView: React.FC<AboutUsViewProps> = ({ onBack }) => {
                 STOQWISE provides a centralized digital environment for managing parcel reception and storekeeping operations.
               </p>
               <p>
-                The platform helps transport companies organize their parcel records from registration through storage and eventual collection or dispatch.
+                The platform helps transport companies organize their parcel records from registration through storage and eventual collection.
               </p>
               <p>
                 Instead of depending entirely on handwritten registers, operators can maintain searchable digital records of their consignments.
@@ -666,8 +666,8 @@ export const AboutUsView: React.FC<AboutUsViewProps> = ({ onBack }) => {
                 Register a Company
               </a>
               <span aria-hidden="true">·</span>
-              <a href="/portal" className="text-[#2457D6] font-semibold hover:underline">
-                Customer Portal
+              <a href="/" className="text-[#2457D6] font-semibold hover:underline">
+                Sign In to STOQWISE
               </a>
             </div>
           </div>

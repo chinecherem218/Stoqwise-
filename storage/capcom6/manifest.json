@@ -1,0 +1,16 @@
+{
+  "project": "capcom6/android-sms-gateway",
+  "appName": "Android SMS Gateway (Capcom6)",
+  "packageId": "me.capcom.smsgateway",
+  "license": "Apache-2.0",
+  "versionName": "1.80.1",
+  "releaseTag": "v1.80.1",
+  "publishedAt": "2026-12-16T05:24:12Z",
+  "fileName": "capcom6-sms-gateway-v1.80.1.apk",
+  "sizeBytes": 13509744,
+  "sha256": "7e0c04a77947483eebc611b05a3607b598b3a685ba501e0110530db636dd3e74",
+  "minAndroidVersion": "Android 6.0+ (API 23)",
+  "signatureVerified": true,
+  "source": "capcom6_stoqwise_hosted",
+  "hostedAt": "2026-12-26T00:00:00Z"
+}

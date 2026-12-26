@@ -12,7 +12,6 @@ import { auth } from '../lib/firebase';
 import { useAuth, REMEMBERED_CREDENTIALS_KEY } from '../context/AuthContext';
 import { NIGERIAN_STATES, CURRENT_POLICY_VERSIONS } from '../types';
 import {
-  Package,
   Building2,
   Lock,
   Mail,
@@ -21,18 +20,16 @@ import {
   ArrowRight,
   ChevronDown,
   Search,
-  ShieldCheck,
   RefreshCw,
   Download,
   Loader2,
   X,
 } from 'lucide-react';
 import { Footer } from './Footer';
-import { OfflineIndicator, PWAInstallButton } from '../hooks/usePWAInstall';
+import { OfflineIndicator, usePWAInstall } from '../hooks/usePWAInstall';
 import { isPlaceholderAddress } from '../utils/collectionAddressUtils';
 
 interface AuthViewProps {
-  onOpenCustomerPortal?: () => void;
   onNavigateToPolicy?: (doc: 'terms' | 'privacy', fromRegister?: boolean) => void;
   initialMode?: 'login' | 'register' | 'recover';
   initialReferralCode?: string;
@@ -57,12 +54,12 @@ function loadSavedDraft(): Record<string, any> {
 }
 
 export const AuthView: React.FC<AuthViewProps> = ({
-  onOpenCustomerPortal,
   onNavigateToPolicy,
   initialMode = 'login',
   initialReferralCode = '',
 }) => {
   const { login, registerCompany, recoverPassword } = useAuth();
+  const { isInstallable, isInstalled, isInstalling, install: installPwa } = usePWAInstall();
 
   const [mode, setMode] = useState<'login' | 'register' | 'recover'>(initialMode);
   const [apkChecking, setApkChecking] = useState(false);
@@ -794,10 +791,24 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
   };
 
-  const handleInstallStoqwiseApk = async () => {
-    if (apkChecking) return;
-    setApkChecking(true);
+  const handleInstallStoqwise = async () => {
+    if (apkChecking || isInstalling) return;
     setApkNotice(null);
+
+    // If Chrome/Edge has an active install prompt for the web app, use the native prompt once
+    // instead of rendering duplicate competing install buttons.
+    if (isInstallable && !isInstalled) {
+      const accepted = await installPwa();
+      if (accepted) {
+        setApkNotice({
+          tone: 'success',
+          text: 'STOQWISE is installed on your device. Open it anytime from your home screen or app launcher — it also loads offline.',
+        });
+      }
+      return;
+    }
+
+    setApkChecking(true);
     try {
       const res = await fetch(`/api/app-release/latest?t=${Date.now()}`, {
         cache: 'no-store',
@@ -872,31 +883,32 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
-            <PWAInstallButton label="Install App" />
-            <button
-              type="button"
-              onClick={handleInstallStoqwiseApk}
-              disabled={apkChecking}
-              aria-label="Install STOQWISE Android application"
-              className={`inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 h-10 bg-gradient-to-r from-[#2457D6] to-[#1D46B8] text-white rounded-xl text-xs sm:text-sm font-bold shadow-sm shadow-[#2457D6]/25 transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2457D6] focus-visible:ring-offset-2 ${
-                apkChecking
-                  ? 'opacity-80 cursor-wait'
-                  : 'hover:from-[#1D46B8] hover:to-[#17389A] cursor-pointer'
-              }`}
-            >
-              {apkChecking ? (
-                <>
-                  <Loader2 className="w-4 h-4 text-[#FF922E] animate-spin shrink-0" />
-                  <span>Checking…</span>
-                </>
-              ) : (
-                <>
-                  <Download className="w-4 h-4 text-[#FF922E] shrink-0" />
-                  <span>Install STOQWISE</span>
-                </>
-              )}
-            </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {!isInstalled && (
+              <button
+                type="button"
+                onClick={handleInstallStoqwise}
+                disabled={apkChecking || isInstalling}
+                aria-label="Install STOQWISE application"
+                className={`inline-flex items-center justify-center gap-2 px-3 sm:px-4 h-10 bg-gradient-to-r from-[#2457D6] to-[#1D46B8] text-white rounded-xl text-xs sm:text-sm font-bold shadow-sm shadow-[#2457D6]/25 transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2457D6] focus-visible:ring-offset-2 ${
+                  apkChecking || isInstalling
+                    ? 'opacity-80 cursor-wait'
+                    : 'hover:from-[#1D46B8] hover:to-[#17389A] cursor-pointer'
+                }`}
+              >
+                {apkChecking || isInstalling ? (
+                  <>
+                    <Loader2 className="w-4 h-4 text-[#FF922E] animate-spin shrink-0" />
+                    <span>{isInstalling ? 'Installing…' : 'Checking…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4 text-[#FF922E] shrink-0" />
+                    <span>Install STOQWISE</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
         {apkNotice && (
@@ -955,7 +967,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
               </div>
 
               <h1 className="text-2xl sm:text-4xl font-bold text-white tracking-tight leading-[1.15]">
-                STOQWISE – Smart Parcel Management Software
+                STOQWISE – Transport Waybill and Parcel Management Software
               </h1>
 
               <p className="text-sm sm:text-base text-slate-300 max-w-lg leading-relaxed">
@@ -971,7 +983,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 <div className="grid grid-cols-3 gap-3 max-w-md">
                   <div className="border-t-2 border-[#FF922E] pt-2.5">
                     <span className="text-[11px] font-mono text-[#FF922E] block">01</span>
-                    <span className="text-xs font-semibold text-white">Pre-Register</span>
+                    <span className="text-xs font-semibold text-white">Intake &amp; Log</span>
                   </div>
                   <div className="border-t-2 border-[#2457D6] pt-2.5">
                     <span className="text-[11px] font-mono text-[#9EC0FF] block">02</span>
@@ -984,28 +996,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </div>
               </div>
             </div>
-
-            {onOpenCustomerPortal && (
-              <div className="relative z-10 mt-8 pt-6 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold text-white flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-[#FF922E]" />
-                    <span>Sending a parcel today?</span>
-                  </p>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Enter your carrier&apos;s Company Code in the self-service portal.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenCustomerPortal}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white text-[#101C36] hover:bg-[#EEF4FF] text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
-                >
-                  <span>Open Portal</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-[#2457D6]" />
-                </button>
-              </div>
-            )}
           </section>
 
           {/* Right Elevated Sign In / Registration Form Surface */}
@@ -1134,19 +1124,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       <span>{loading ? 'Signing in...' : 'Sign In to Workspace'}</span>
                       <ArrowRight className="w-4 h-4 text-[#FF922E]" />
                     </button>
-
-                    {onOpenCustomerPortal && (
-                      <div className="pt-4 border-t border-[#DCE6FA]">
-                        <button
-                          type="button"
-                          onClick={onOpenCustomerPortal}
-                          className="w-full min-h-[44px] py-2.5 px-4 bg-[#EEF4FF] hover:bg-[#DCE6FA] text-[#101C36] font-semibold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 border border-[#C5D6F5] transition-colors cursor-pointer"
-                        >
-                          <Package className="w-4 h-4 text-[#2457D6]" />
-                          <span>Customer Self-Service Waybill</span>
-                        </button>
-                      </div>
-                    )}
                   </form>
                 )}
 
@@ -1187,7 +1164,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         className={`${INPUT_CLASS} font-mono font-bold text-[#101C36] uppercase tracking-wider`}
                       />
                       <p className="text-[11px] text-slate-500 mt-1">
-                        Customers enter this code to pre-register waybills directly to your company.
+                        Permanent unique identifier assigned to your transport company across all branches and records.
                       </p>
                     </div>
 

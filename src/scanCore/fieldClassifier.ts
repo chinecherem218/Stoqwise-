@@ -1,20 +1,17 @@
 /**
- * STOQWISE ScanCore — Deterministic Field Classifier, Contamination Firewall & OCR Cross-Checker
+ * STOQWISE ScanCore — Deterministic Field Classifier & Validation Firewall
  *
- * Built from scratch with zero legacy dependencies:
- * - Strict Nigerian phone parsing & OCR-adjacent character recovery
+ * - Strict Nigerian phone parsing (handles +234, 00234, 2340, 234, and 0234)
+ * - Blocks company hotlines, toll-free numbers & waybill/receipt serials from phone fields
  * - S/R shorthand stripping without breaking initials ("S. Okonkwo", "R. Ibrahim")
  * - Full location preservation + person-name separation ("John Okoro, Lagos" -> R + Destination)
  * - Goods-only description firewall + destination rescue ("Electronics, Lagos", "destination Abuja")
  * - Payment-stamp separation (PAID clears amount; printed amount alone = not_paid; waybill vs storekeeping)
- * - Independent OCR <-> Gemini conflict detection for targeted verification
  */
 
 import type {
   ScanCompanyContext,
-  ScanConflict,
   ScanFormPaymentStatus,
-  ScanOcrSignal,
   ScanPaymentState,
   ScanRawAiExtraction,
   ScanWaybillFields,
@@ -201,8 +198,14 @@ export function parseNgPhone(raw: unknown): ParsedPhone {
   if (!digits) return { normalized: '', rawDigits: '', isValid: false, isTollFree: false };
 
   if (digits.startsWith('00234') && digits.length >= 14) digits = digits.slice(2);
-  if (digits.startsWith('2340') && digits.length >= 13) digits = digits.slice(3);
+  if (digits.startsWith('0234') && digits.length >= 13) digits = `0${digits.slice(4)}`;
+  else if (digits.startsWith('2340') && digits.length >= 13) digits = digits.slice(3);
   else if (digits.startsWith('234') && digits.length >= 12) digits = `0${digits.slice(3)}`;
+
+  // Reject obvious dummy/serial numbers (e.g. 00001234, 00482917, 00000000000)
+  if (/^(\d)\1{6,}$/.test(digits) || /^0{2,}\d+$/.test(digits)) {
+    return { normalized: '', rawDigits: '', isValid: false, isTollFree: false };
+  }
 
   const isTollFree = /^(0700|0800)\d{6,8}$/.test(digits);
   if (digits.length === 10 && /^(70[1-9]|80[2-9]|81[0-9]|90[1-9]|91[1-8])/.test(digits)) {
@@ -621,12 +624,16 @@ function classifyVehicleCode(raw: unknown): string {
   const s = cleanText(raw, 28)
     .toUpperCase()
     .replace(/^(?:BUS|VEHICLE|VEH|MOTOR|PLATE|REG|TRUCK|VAN|CAR|FLEET|UNIT)\s*(?:NO\.?|#|NUMBER)?(?:\s*[:.-]+\s*|\s+)/, '')
+    .replace(/\s*\((?:BUS|VAN|TRUCK|CAR|SIENNA|HIACE|HUMMER)\)\s*$/i, '')
     .replace(/[^A-Z0-9 -]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 20);
   if (!s || s.length < 2 || /^(N\/A|NONE|NIL|UNKNOWN|NA)$/.test(s)) return '';
   if (/^(?:19|20)\d{2}$/.test(s)) return '';
+  // Reject phone numbers accidentally placed in vehicle field
+  const digitsOnly = s.replace(/\D/g, '');
+  if (digitsOnly.length >= 10 && /^0?[789]/.test(digitsOnly)) return '';
   return s;
 }
 
@@ -750,19 +757,26 @@ export function classifyRawExtraction(
     });
     const chosen =
       evaluated.find((e) => e.p.isValid && !e.isHotline) ||
-      evaluated.find((e) => e.p.isValid) ||
-      evaluated.find((e) => !e.isHotline && e.p.rawDigits.length >= 4) ||
-      evaluated[0];
+      evaluated.find((e) => !e.isHotline && e.p.rawDigits.length >= 8) ||
+      evaluated.find((e) => e.isHotline);
     if (!chosen) return '';
     if (chosen.isHotline) {
-      uncertain.add(key);
-      warnings.push(`${label} matches a company hotline — double-check.`);
-      return chosen.kept;
+      if (key === 'senderPhone') {
+        // Keep the number printed/written on the Sender line even if it matches a company hotline/toll-free line
+        return chosen.p.normalized || chosen.kept;
+      }
+      // Do not populate company hotline/toll-free number as a receiver/driver phone
+      warnings.push(`${label} looked like a company hotline and was left blank.`);
+      return '';
     }
     if (chosen.p.isValid) return chosen.p.normalized;
+    // Reject obvious short serials/waybill numbers placed in phone fields
+    if (chosen.p.rawDigits.length < 8) {
+      return '';
+    }
     hasSuspectPhone = true;
     uncertain.add(key);
-    warnings.push(`${label} (${chosen.kept}) looks incomplete or unusual — double-check.`);
+    warnings.push(`${label} (${chosen.kept}) looks incomplete — double-check digits.`);
     return chosen.kept;
   };
 
@@ -774,6 +788,11 @@ export function classifyRawExtraction(
     uncertain.add('senderPhone');
     uncertain.add('receiverPhone');
     warnings.push('Same phone number appeared for sender and receiver — double-check.');
+  }
+  if (senderName && receiverName && senderName.toLowerCase() === receiverName.toLowerCase()) {
+    uncertain.add('senderName');
+    uncertain.add('receiverName');
+    warnings.push('Sender and receiver names match — confirm they were not swapped.');
   }
   if (fromCity && toCity && fromCity.toLowerCase() === toCity.toLowerCase()) {
     uncertain.add('fromCity');
@@ -850,65 +869,4 @@ export function classifyRawExtraction(
     hasSuspectPhone,
     contaminationRepaired,
   };
-}
-
-// ==========================================
-// INDEPENDENT OCR <-> GEMINI CROSS-CHECKER
-// ==========================================
-
-function hammingDistance(a: string, b: string): number {
-  if (a.length !== b.length) return 99;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
-  return d;
-}
-
-export function crossCheckWithOcr(
-  fields: ScanWaybillFields,
-  ocr: ScanOcrSignal | null
-): ScanConflict[] {
-  if (!ocr || !ocr.ok || ocr.text.length < 10) return [];
-  const conflicts: ScanConflict[] = [];
-
-  // 1. Phone digit conflicts (catches single-digit slips like 08068521903 vs 08068821903!)
-  const ocrPhones = ocr.phoneCandidates;
-  if (ocrPhones.length > 0) {
-    const checkPhone = (key: 'senderPhone' | 'receiverPhone' | 'driverPhone') => {
-      const val = fields[key].replace(/\D/g, '');
-      if (!val || val.length !== 11) return;
-      if (ocrPhones.includes(val)) return; // Exact match confirmed!
-      const near = ocrPhones.find((op) => {
-        const dist = hammingDistance(val, op);
-        return dist >= 1 && dist <= 2;
-      });
-      if (near) {
-        conflicts.push({
-          field: key,
-          geminiValue: val,
-          ocrValue: near,
-          reason: `Gemini read ${val} while OCR read ${near}`,
-        });
-      }
-    };
-    checkPhone('senderPhone');
-    checkPhone('receiverPhone');
-    checkPhone('driverPhone');
-  }
-
-  // 2. Payment stamp disagreement (only when OCR strongly sees PAID with NO UNPAID anywhere and Gemini says not_paid with NO storekeeping)
-  if (
-    fields.waybillPaymentStatus === 'not_paid' &&
-    ocr.hasPaidMark &&
-    !ocr.hasUnpaidMark &&
-    !fields.storekeepingPaymentStatus
-  ) {
-    conflicts.push({
-      field: 'waybillPaymentStatus',
-      geminiValue: 'not_paid',
-      ocrValue: 'paid',
-      reason: 'OCR spotted a PAID mark without UNPAID nearby',
-    });
-  }
-
-  return conflicts;
 }

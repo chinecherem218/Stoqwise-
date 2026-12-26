@@ -4,7 +4,6 @@ import { useSync } from '../context/SyncContext';
 import { Consignment } from '../types';
 import {
   Package,
-  Layers,
   CheckCircle2,
   AlertTriangle,
   ArrowRight,
@@ -58,7 +57,7 @@ const renderStatusIndicator = (status: string) => {
   return (
     <span className={`inline-flex items-center gap-2 text-xs font-semibold capitalize ${textColor}`}>
       <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
-      <span>{status.replace(/_/g, ' ')}</span>
+      <span>{(status === 'dispatched' ? 'in_storage' : status).replace(/_/g, ' ')}</span>
     </span>
   );
 };
@@ -149,10 +148,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       parcels_today: parcelsTodayRecords,
     };
   }, [filteredConsignments, todayStr]);
-
-  const pendingCustomerRegistrations = useMemo(() => {
-    return filteredConsignments.filter((c) => c.status === 'customer_registered');
-  }, [filteredConsignments]);
 
   const parcelsReceivedToday = useMemo(() => {
     return statRecords.intake_today.reduce((sum, c) => sum + c.parcelCount, 0);
@@ -403,34 +398,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
-
-      {/* Pending Customer Pre-Registrations Notice */}
-      {pendingCustomerRegistrations.length > 0 && (
-        <div className="bg-white border border-[#FDBA74] border-l-4 border-l-[#FF922E] rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start sm:items-center gap-3.5">
-            <div className="w-10 h-10 rounded-xl bg-[#FFF4E8] text-[#EA7C17] flex items-center justify-center shrink-0">
-              <Layers className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-[#101C36]">
-                {pendingCustomerRegistrations.length} customer pre-registration
-                {pendingCustomerRegistrations.length > 1 ? 's' : ''} awaiting physical drop-off
-                <span className="font-normal text-slate-500"> · Not yet in custody</span>
-              </p>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Inspect goods at the counter, assign carrier &amp; vehicle, and confirm acceptance at the Storekeeper Desk.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => onNavigateToTab('stockkeeper_desk')}
-            className="inline-flex items-center justify-center gap-1.5 bg-[#FF922E] hover:bg-[#EA7C17] text-white font-semibold text-xs px-4 h-10 rounded-xl transition-colors shrink-0 whitespace-nowrap cursor-pointer shadow-xs"
-          >
-            <span>Open Storekeeper Desk</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* Asymmetric 12-Column Creative Analytics Canvas */}
       <section aria-label="Operational Statistics">

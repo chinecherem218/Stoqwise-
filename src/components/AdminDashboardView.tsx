@@ -15,7 +15,6 @@ import {
 import { ModalPortal } from './ModalPortal';
 import { AdminAnalyticsPanel, AdminAnalyticsPayload } from './AdminAnalyticsPanel';
 import { AdminSmsMonitorView } from './AdminSmsMonitorView';
-import { GatewayAdminConsole } from './gateway/GatewayAdminConsole';
 import { renderFormattedRichText } from '../utils/formatRichText';
 import {
   ShieldCheck,
@@ -47,7 +46,7 @@ import {
   Users,
   Package,
   SlidersHorizontal,
-  Smartphone,
+  MessageSquareText,
   Sparkles,
 } from 'lucide-react';
 
@@ -60,7 +59,6 @@ type AdminTab =
   | 'subscriptions'
   | 'referrals'
   | 'sms_centre'
-  | 'gateway'
   | 'notifications'
   | 'settings'
   | 'logs';
@@ -1331,8 +1329,7 @@ export const AdminDashboardView: React.FC = () => {
       label: `Referrals (${overview?.pendingCommissionsCount ?? 0} unpaid)`,
       icon: Users2,
     },
-    { id: 'sms_centre', label: 'SMS Centre Monitor', icon: SlidersHorizontal },
-    { id: 'gateway', label: 'SMS Gateway Platform', icon: Smartphone },
+    { id: 'sms_centre', label: 'Automated Message Monitor', icon: MessageSquareText },
     { id: 'notifications', label: 'Notifications', icon: Bell },
     { id: 'settings', label: 'Settings & Security', icon: Settings },
     { id: 'logs', label: 'Audit Logs', icon: History },
@@ -2924,7 +2921,7 @@ export const AdminDashboardView: React.FC = () => {
                   rows={5}
                   value={notifMessage}
                   onChange={(e) => setNotifMessage(e.target.value)}
-                  placeholder="Write your announcement... Use **important text** for bold and https://stoqwise.ai.studio for clickable links."
+                  placeholder="Write your announcement... Use **important text** for bold and https://stoqwise.com.ng for clickable links."
                   className="w-full px-3.5 py-2.5 bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none"
                 />
               </div>
@@ -3156,14 +3153,9 @@ export const AdminDashboardView: React.FC = () => {
           </div>
         )}
 
-        {/* 11. PLATFORM SMS CENTRE MONITOR */}
+        {/* 11. AUTOMATED MESSAGE MONITOR */}
         {activeTab === 'sms_centre' && adminToken && (
           <AdminSmsMonitorView adminToken={adminToken} />
-        )}
-
-        {/* 12. STOQWISE SMS GATEWAY PLATFORM */}
-        {activeTab === 'gateway' && adminToken && (
-          <GatewayAdminConsole adminToken={adminToken} />
         )}
       </main>
 

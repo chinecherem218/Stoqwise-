@@ -313,7 +313,7 @@ export const StorekeeperToolsView: React.FC = () => {
             <div>
               <h2 className="font-bold text-[#101C36] text-base">Report Missing Parcel</h2>
               <p className="text-xs text-slate-500 mt-1">
-                Trigger formal investigation when a parcel cannot be located during dispatch or collection.
+                Trigger formal investigation when a parcel cannot be located during storage or collection.
               </p>
             </div>
 

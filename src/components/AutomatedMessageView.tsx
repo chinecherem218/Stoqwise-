@@ -4,10 +4,11 @@ import {
   Activity,
   AlertTriangle,
   Ban,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
-  ExternalLink,
   Eye,
   EyeOff,
   FileText,
@@ -146,6 +147,10 @@ export const AutomatedMessageView: React.FC<AutomatedMessageViewProps> = ({
   const [branchAddressDraft, setBranchAddressDraft] = useState('');
   const [branchPhoneDraft, setBranchPhoneDraft] = useState('');
   const [savingBranchProfile, setSavingBranchProfile] = useState(false);
+
+  // Direct APK download state
+  const [downloadingApk, setDownloadingApk] = useState(false);
+  const [copiedSha, setCopiedSha] = useState(false);
 
   const [banner, setBanner] = useState<{
     type: 'success' | 'error' | 'info';
@@ -386,6 +391,59 @@ export const AutomatedMessageView: React.FC<AutomatedMessageViewProps> = ({
       setBanner({ type: 'error', text: 'Network error while sending test SMS.' });
     } finally {
       setSendingTest(false);
+    }
+  };
+
+  const handleDownloadGatewayApk = async () => {
+    if (downloadingApk) return;
+    setDownloadingApk(true);
+    setBanner(null);
+
+    const downloadEndpoint = dashboard?.apkInfo?.downloadUrl || '/api/sms-gateway/download-apk';
+    const fileName = dashboard?.apkInfo?.fileName || 'stoqwise-sms-gateway.apk';
+
+    try {
+      // Check availability via STOQWISE API first so download errors surface cleanly in-app
+      const infoRes = await fetch('/api/sms-gateway/apk-info');
+      const infoData = await infoRes.json().catch(() => null);
+      if (!infoRes.ok || !infoData?.apkInfo?.available) {
+        setBanner({
+          type: 'error',
+          text:
+            infoData?.error ||
+            'The Android SMS Gateway APK is temporarily unavailable from STOQWISE. Please try again shortly.',
+        });
+        return;
+      }
+
+      const trigger = document.createElement('a');
+      trigger.href = downloadEndpoint;
+      trigger.setAttribute('download', fileName);
+      document.body.appendChild(trigger);
+      trigger.click();
+      document.body.removeChild(trigger);
+
+      setBanner({
+        type: 'success',
+        text: `Download started (${fileName}${infoData.apkInfo.versionName ? ` · v${infoData.apkInfo.versionName}` : ''}). Once complete, tap the APK in your phone's Downloads to install.`,
+      });
+    } catch {
+      setBanner({
+        type: 'error',
+        text: 'Could not start the Android SMS Gateway download. Please check your internet connection and try again.',
+      });
+    } finally {
+      setDownloadingApk(false);
+    }
+  };
+
+  const handleCopyApkChecksum = async (checksum: string) => {
+    try {
+      await navigator.clipboard.writeText(checksum);
+      setCopiedSha(true);
+      window.setTimeout(() => setCopiedSha(false), 1800);
+    } catch {
+      // Ignore clipboard failures
     }
   };
 
@@ -758,7 +816,7 @@ export const AutomatedMessageView: React.FC<AutomatedMessageViewProps> = ({
             )}
           </div>
 
-          {/* Step 1: Download & Phone Setup */}
+          {/* Step 1: Direct Download & Android Phone Setup */}
           <div className="rounded-2xl bg-[#F8FAFF] border border-[#DCE6FA] p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -766,43 +824,96 @@ export const AutomatedMessageView: React.FC<AutomatedMessageViewProps> = ({
                   Step 1 · On Your Android Phone
                 </span>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Install the SMS Gateway app, grant SMS &amp; Phone permissions, turn{' '}
-                  <strong>Cloud Server</strong> ON, and lock the app in Recent Apps.
+                  Download the verified Android SMS Gateway directly from STOQWISE, install it,
+                  grant SMS &amp; Phone permissions, and turn <strong>Cloud Server</strong> ON.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {dashboard?.localApkAvailable ? (
-                  <a
-                    href={dashboard.apkDownloadUrl}
-                    download="Stoqwise-SMS.apk"
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#2457D6] hover:bg-[#1D46B8] text-white font-bold text-xs shadow-xs"
-                  >
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadGatewayApk()}
+                  disabled={downloadingApk}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2457D6] hover:bg-[#1D46B8] disabled:opacity-60 text-white font-bold text-xs shadow-xs cursor-pointer whitespace-nowrap"
+                >
+                  {downloadingApk ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
                     <Download className="w-4 h-4" />
-                    <span>Download SMS App (APK)</span>
-                  </a>
-                ) : (
-                  <a
-                    href={dashboard?.officialApkUrl || 'https://github.com/capcom6/android-sms-gateway/releases/latest'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#2457D6] hover:bg-[#1D46B8] text-white font-bold text-xs shadow-xs"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Download Android SMS Gateway APK</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
+                  )}
+                  <span>
+                    {downloadingApk
+                      ? 'Preparing Download...'
+                      : 'Download and Install Android Gateway'}
+                  </span>
+                </button>
               </div>
             </div>
 
+            {dashboard?.apkInfo?.available && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl bg-white border border-slate-200/80 px-3 py-2 text-[11px] text-slate-600">
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {dashboard.apkInfo.projectName || 'Capcom6 Android SMS Gateway'} ·{' '}
+                  {dashboard.apkInfo.signatureVerified ? 'SHA-256 Verified' : 'STOQWISE Hosted'}
+                </span>
+                <span>
+                  Version: <strong className="text-[#101C36]">v{dashboard.apkInfo.versionName}</strong>
+                </span>
+                {dashboard.apkInfo.sizeBytes ? (
+                  <span>
+                    Size:{' '}
+                    <strong className="text-[#101C36]">
+                      {(dashboard.apkInfo.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                    </strong>
+                  </span>
+                ) : null}
+                <span>
+                  Compatibility:{' '}
+                  <strong className="text-[#101C36]">{dashboard.apkInfo.minAndroidVersion}</strong>
+                </span>
+                <a
+                  href="/api/sms-gateway/license"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#2457D6] font-semibold hover:underline"
+                >
+                  {dashboard.apkInfo.license || 'Apache-2.0'} License
+                </a>
+                {dashboard.apkInfo.sha256 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyApkChecksum(dashboard.apkInfo!.sha256!)}
+                    className="inline-flex items-center gap-1 font-mono text-[10px] text-[#2457D6] hover:underline cursor-pointer"
+                    title="Copy full SHA-256 checksum"
+                  >
+                    {copiedSha ? (
+                      <Check className="w-3 h-3 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>
+                      {copiedSha
+                        ? 'SHA-256 copied'
+                        : `SHA-256: ${dashboard.apkInfo.sha256.slice(0, 12)}…`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 pt-1">
               <div className="bg-white rounded-xl border border-slate-200/80 px-3 py-2">
-                <strong>1. Permissions:</strong> Tap Allow on <em>Send SMS</em> and{' '}
-                <em>Read Phone State</em> (shows SIM slots).
+                <strong>1. Install APK:</strong> Open the downloaded{' '}
+                <code className="font-mono text-[10px]">
+                  {dashboard?.apkInfo?.fileName || 'capcom6-sms-gateway-v1.80.1.apk'}
+                </code>
+                . If Android asks, tap <em>Settings &rarr; Allow from this source</em>, then tap{' '}
+                <strong>Install</strong>.
               </div>
               <div className="bg-white rounded-xl border border-slate-200/80 px-3 py-2">
-                <strong>2. Cloud Server:</strong> On the app Home tab, toggle{' '}
-                <strong>Cloud Server</strong> ON to view your Username &amp; Password.
+                <strong>2. Permissions &amp; Cloud Server:</strong> Allow <em>Send SMS</em> and{' '}
+                <em>Read Phone State</em>, toggle <strong>Cloud Server</strong> ON, and enter the
+                Username &amp; Password below.
               </div>
               <div className="bg-white rounded-xl border border-slate-200/80 px-3 py-2 sm:col-span-2">
                 <strong>3. Keep Awake (Tecno / Infinix / Xiaomi):</strong> Open Recent Apps and tap the{' '}

@@ -356,31 +356,30 @@ class MainActivity : AppCompatActivity() {
                 }
                 lastMainFrameFailed = true
 
-                // When offline, try pulling the cached web app before showing any error overlay.
-                if (!isNetworkConnected()) {
-                    if (!hasLoadedAppContent && !triedOfflineCacheFallback) {
-                        triedOfflineCacheFallback = true
-                        hasMainFrameError = false
-                        binding.webView.settings.cacheMode = WebSettings.LOAD_CACHE_ONLY
-                        val target = lastLoadedUrl.ifBlank { BuildConfig.STOQWISE_BASE_URL }
-                        binding.webView.loadUrl(target)
-                        return
-                    }
-                    if (hasLoadedAppContent) {
-                        hasMainFrameError = false
-                        isInitialPageLoad = false
-                        binding.initialLoadingOverlay.visibility = View.GONE
-                        binding.offlineOverlay.visibility = View.GONE
-                        binding.swipeRefresh.isRefreshing = false
-                        binding.progressBar.visibility = View.GONE
-                        updateWebViewCacheMode(forceOfflineCache = true)
-                        Toast.makeText(
-                            this@MainActivity,
-                            getString(R.string.offline_cached_toast),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return
-                    }
+                // Always try pulling the cached web app before showing any error overlay,
+                // including when Android reports NET_CAPABILITY_INTERNET on flaky or captive mobile data.
+                if (!hasLoadedAppContent && !triedOfflineCacheFallback) {
+                    triedOfflineCacheFallback = true
+                    hasMainFrameError = false
+                    binding.webView.settings.cacheMode = WebSettings.LOAD_CACHE_ONLY
+                    val target = lastLoadedUrl.ifBlank { BuildConfig.STOQWISE_BASE_URL }
+                    binding.webView.loadUrl(target)
+                    return
+                }
+                if (hasLoadedAppContent) {
+                    hasMainFrameError = false
+                    isInitialPageLoad = false
+                    binding.initialLoadingOverlay.visibility = View.GONE
+                    binding.offlineOverlay.visibility = View.GONE
+                    binding.swipeRefresh.isRefreshing = false
+                    binding.progressBar.visibility = View.GONE
+                    updateWebViewCacheMode(forceOfflineCache = true)
+                    Toast.makeText(
+                        this@MainActivity,
+                        getString(R.string.offline_cached_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return
                 }
 
                 hasMainFrameError = true

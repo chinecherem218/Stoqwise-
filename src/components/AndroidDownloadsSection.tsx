@@ -10,7 +10,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { AndroidAppReleaseStatus } from '../types';
-import { PWAInstallButton } from '../hooks/usePWAInstall';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return '—';
@@ -225,6 +225,8 @@ export const AndroidDownloadsSection: React.FC<AndroidDownloadsSectionProps> = (
 };
 
 export const DownloadsPageView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const { isInstalled } = usePWAInstall();
+
   return (
     <div className="min-h-screen bg-[#F5F8FF] text-[#101C36]">
       <header className="bg-white border-b border-[#DCE6FA] sticky top-0 z-30">
@@ -247,7 +249,19 @@ export const DownloadsPageView: React.FC<{ onBack: () => void }> = ({ onBack }) 
               STOQWISE Android &amp; PWA Downloads
             </span>
           </div>
-          <PWAInstallButton label="Install Web App (Chrome)" />
+          {isInstalled ? (
+            <span className="text-xs font-semibold text-emerald-700 whitespace-nowrap">
+              Web app installed
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onBack}
+              className="text-xs font-semibold text-[#2457D6] hover:text-[#1D46B8] whitespace-nowrap cursor-pointer"
+            >
+              Use Install STOQWISE on Home
+            </button>
+          )}
         </div>
       </header>
 

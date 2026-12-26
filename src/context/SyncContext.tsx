@@ -32,10 +32,28 @@ interface SyncContextType {
   deleteConsignment: (id: string) => Promise<{ success: boolean; error?: string }>;
   lookupDriverByMotor: (motorNumber: string) => Promise<{ matched: boolean; driver: Driver | null; error?: string }>;
   lastSyncTime: string | null;
+  isUsingCache: boolean;
+  lastSyncedCodeUpdates: Array<{ tempCode: string; permanentCode: string; consignmentId: string }>;
+  dismissSyncedCodeUpdates: () => void;
 }
 
 const SyncContext = createContext<SyncContextType | undefined>(undefined);
 const INITIAL_CONSIGNMENT_PAGE_SIZE = 150;
+const NETWORK_TIMEOUT_MS = 8000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = NETWORK_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
 
 export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
@@ -49,8 +67,20 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
+  const [isUsingCache, setIsUsingCache] = useState<boolean>(!navigator.onLine);
+  const [lastSyncedCodeUpdates, setLastSyncedCodeUpdates] = useState<
+    Array<{ tempCode: string; permanentCode: string; consignmentId: string }>
+  >([]);
   const triggerSyncRef = useRef<() => Promise<void>>(async () => {});
   const offlineQueueRef = useRef<SyncOperation[]>([]);
+  const syncInFlightRef = useRef<boolean>(false);
+  const resyncRequestedRef = useRef<boolean>(false);
+  const retryTimerRef = useRef<number | null>(null);
+  const hydratedRef = useRef<boolean>(false);
+
+  const dismissSyncedCodeUpdates = useCallback(() => {
+    setLastSyncedCodeUpdates([]);
+  }, []);
 
   useEffect(() => {
     offlineQueueRef.current = offlineQueue;
@@ -64,6 +94,7 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     const handleOffline = () => {
       setIsOnline(false);
+      setIsUsingCache(true);
     };
 
     window.addEventListener('online', handleOnline);
@@ -80,14 +111,16 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let cancelled = false;
     async function hydrateFromIndexedDb() {
       try {
-        const [q, c, b, d, v] = await Promise.all([
+        const [q, c, b, d, v, savedSyncTime] = await Promise.all([
           getOfflineQueue(),
           getCachedConsignments(),
           getMetaDataset<Branch[]>('branches'),
           getMetaDataset<Driver[]>('drivers'),
           getMetaDataset<Vehicle[]>('vehicles'),
+          getMetaDataset<string>('lastSyncTime'),
         ]);
         if (cancelled) return;
+        hydratedRef.current = true;
         setOfflineQueueState(q);
         offlineQueueRef.current = q;
         if (q.length > 0) setSyncStatus('pending');
@@ -95,6 +128,15 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (Array.isArray(b)) setBranches(b);
         if (Array.isArray(d)) setDrivers(d);
         if (Array.isArray(v)) setVehicles(v);
+        if (typeof savedSyncTime === 'string' && savedSyncTime) {
+          setLastSyncTime(savedSyncTime);
+        }
+        if (!navigator.onLine && c.length > 0) {
+          setIsUsingCache(true);
+        }
+        if (navigator.onLine && q.length > 0) {
+          void triggerSyncRef.current();
+        }
       } catch (err) {
         console.error('Error loading IndexedDB offline cache:', err);
       }
@@ -114,7 +156,11 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Fetch fresh server data (paginated initial slice for fast startup)
   const refreshData = useCallback(async () => {
-    if (!user || !navigator.onLine) return;
+    if (!user) return;
+    if (!navigator.onLine) {
+      setIsUsingCache(true);
+      return;
+    }
 
     try {
       const headers = {
@@ -123,18 +169,22 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       const [cRes, bRes, dRes, vRes] = await Promise.all([
-        fetch(`/api/consignments?limit=${INITIAL_CONSIGNMENT_PAGE_SIZE}&offset=0`, { headers }),
-        fetch('/api/branches', { headers }),
-        fetch('/api/drivers', { headers }),
-        fetch('/api/vehicles', { headers }),
+        fetchWithTimeout(`/api/consignments?limit=${INITIAL_CONSIGNMENT_PAGE_SIZE}&offset=0`, { headers }),
+        fetchWithTimeout('/api/branches', { headers }),
+        fetchWithTimeout('/api/drivers', { headers }),
+        fetchWithTimeout('/api/vehicles', { headers }),
       ]);
 
+      let anySucceeded = false;
+
       if (cRes.ok) {
+        anySucceeded = true;
         const data = await cRes.json();
         const serverRows: Consignment[] = data.consignments || [];
-        // Preserve any unsynced local_ records until synced
+        // Read live IndexedDB queue so startup refresh never drops unsynced local_ records
+        const liveQueue = await getOfflineQueue();
         const pendingLocalIds = new Set(
-          offlineQueueRef.current
+          liveQueue
             .filter((op) => op.opType === 'create_consignment' && op.payload?.localId)
             .map((op) => op.payload.localId as string)
         );
@@ -148,6 +198,7 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (bRes.ok) {
+        anySucceeded = true;
         const data = await bRes.json();
         const list = data.branches || [];
         setBranches(list);
@@ -155,6 +206,7 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (dRes.ok) {
+        anySucceeded = true;
         const data = await dRes.json();
         const list = data.drivers || [];
         setDrivers(list);
@@ -162,15 +214,24 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (vRes.ok) {
+        anySucceeded = true;
         const data = await vRes.json();
         const list = data.vehicles || [];
         setVehicles(list);
         void setMetaDataset('vehicles', list);
       }
 
-      setLastSyncTime(new Date().toLocaleTimeString());
+      if (anySucceeded) {
+        const syncedAt = new Date().toLocaleTimeString();
+        setLastSyncTime(syncedAt);
+        setIsUsingCache(false);
+        void setMetaDataset('lastSyncTime', syncedAt);
+      } else {
+        setIsUsingCache(true);
+      }
     } catch (err) {
-      console.warn('Could not refresh server data (possibly offline):', err);
+      setIsUsingCache(true);
+      console.warn('Could not refresh server data (using cached records):', err);
     }
   }, [user]);
 
@@ -206,16 +267,47 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user, loadingMoreConsignments, hasMoreConsignments, consignments]);
 
-  // Initial data load when user logs in
+  // Initial data load & automatic sync of any pending offline TEMP- waybills when user logs in online
   useEffect(() => {
-    if (user) {
-      refreshData();
+    if (!user) return;
+    if (navigator.onLine) {
+      void triggerSyncRef.current();
+    } else {
+      setIsUsingCache(true);
     }
-  }, [user, refreshData]);
+  }, [user]);
+
+  // Periodically retry pending offline sync when online (handles flaky networks that never fire 'online')
+  useEffect(() => {
+    if (!user) return;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine && offlineQueueRef.current.length > 0) {
+        void triggerSyncRef.current();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    const intervalId = window.setInterval(() => {
+      if (navigator.onLine && offlineQueueRef.current.length > 0) {
+        void triggerSyncRef.current();
+      }
+    }, 20000);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(intervalId);
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, [user]);
 
   // Synchronize queued operations with server (using server resolvedIdMap for temporary local_ IDs)
   const triggerSync = useCallback(async () => {
     if (!user || !navigator.onLine) return;
+    if (syncInFlightRef.current) {
+      resyncRequestedRef.current = true;
+      return;
+    }
 
     const currentQueue = await getOfflineQueue();
     if (currentQueue.length === 0) {
@@ -224,22 +316,56 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    syncInFlightRef.current = true;
+    resyncRequestedRef.current = false;
+
     setSyncStatus('syncing');
 
     try {
-      const res = await fetch('/api/sync/batch', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': user.id,
-          'x-company-id': user.companyId,
+      const res = await fetchWithTimeout(
+        '/api/sync/batch',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-id': user.id,
+            'x-company-id': user.companyId,
+          },
+          body: JSON.stringify({ operations: currentQueue }),
         },
-        body: JSON.stringify({ operations: currentQueue }),
-      });
+        12000
+      );
 
       const data = await res.json();
       if (res.ok && data.success) {
         const resolvedIdMap: Record<string, string> = data.resolvedIdMap || {};
+        const resolvedCodeMap: Record<string, string> = data.resolvedCodeMap || {};
+        const syncedCodeUpdates: Array<{ tempCode: string; permanentCode: string; consignmentId: string }> = [];
+
+        if (Array.isArray(data.results)) {
+          for (const r of data.results) {
+            if (
+              (r.status === 'synced' || r.success === true) &&
+              r.localTempCode &&
+              r.resolvedCode &&
+              r.localTempCode !== r.resolvedCode
+            ) {
+              syncedCodeUpdates.push({
+                tempCode: String(r.localTempCode),
+                permanentCode: String(r.resolvedCode),
+                consignmentId: String(r.resolvedId || r.consignment?.id || ''),
+              });
+            }
+          }
+        }
+        if (syncedCodeUpdates.length === 0 && Object.keys(resolvedCodeMap).length > 0) {
+          for (const [tempCode, permanentCode] of Object.entries(resolvedCodeMap)) {
+            if (tempCode !== permanentCode) {
+              syncedCodeUpdates.push({ tempCode, permanentCode, consignmentId: '' });
+            }
+          }
+        }
+
         const failedClientOpIds = new Set<string>(
           Array.isArray(data.results)
             ? data.results
@@ -248,34 +374,66 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
             : []
         );
 
-        if (failedClientOpIds.size > 0) {
-          // Keep failed ops while rewriting any local_ references that did resolve
-          const remaining = currentQueue
-            .filter((op) => failedClientOpIds.has(op.clientOpId))
-            .map((op) => {
-              const p = { ...(op.payload || {}) };
-              if (p.consignmentId && resolvedIdMap[p.consignmentId]) {
-                p.consignmentId = resolvedIdMap[p.consignmentId];
-              }
-              if (p.id && resolvedIdMap[p.id]) {
-                p.id = resolvedIdMap[p.id];
-              }
-              return { ...op, payload: p };
-            });
+        const syncedClientOpIds = new Set<string>(
+          Array.isArray(data.results)
+            ? data.results
+                .filter((r: any) => r.status === 'synced' || r.success === true)
+                .map((r: any) => r.clientOpId)
+            : []
+        );
+
+        // Preserve any ops added while this sync was in flight, plus failed ops with resolved IDs rewritten
+        const latestQueue = await getOfflineQueue();
+        const remaining = latestQueue
+          .filter((op) => !syncedClientOpIds.has(op.clientOpId) || failedClientOpIds.has(op.clientOpId))
+          .map((op) => {
+            const p = { ...(op.payload || {}) };
+            if (p.consignmentId && resolvedIdMap[p.consignmentId]) {
+              p.consignmentId = resolvedIdMap[p.consignmentId];
+            }
+            if (p.id && resolvedIdMap[p.id]) {
+              p.id = resolvedIdMap[p.id];
+            }
+            return { ...op, payload: p };
+          });
+
+        if (remaining.length > 0) {
           saveQueue(remaining);
-          setSyncStatus('failed');
+          setSyncStatus(failedClientOpIds.size > 0 ? 'failed' : 'pending');
         } else {
           saveQueue([]);
           setSyncStatus('synced');
         }
 
-        setLastSyncTime(new Date().toLocaleTimeString());
+        if (syncedCodeUpdates.length > 0) {
+          setLastSyncedCodeUpdates((prev) => {
+            const existingKeys = new Set(prev.map((u) => `${u.tempCode}:${u.permanentCode}`));
+            const fresh = syncedCodeUpdates.filter((u) => !existingKeys.has(`${u.tempCode}:${u.permanentCode}`));
+            return [...fresh, ...prev].slice(0, 10);
+          });
+        }
+
+        const syncedAt = new Date().toLocaleTimeString();
+        setLastSyncTime(syncedAt);
+        setIsUsingCache(false);
+        void setMetaDataset('lastSyncTime', syncedAt);
 
         if (Array.isArray(data.freshConsignments)) {
+          const pendingLocalIds = new Set(
+            remaining
+              .filter((op) => op.opType === 'create_consignment' && op.payload?.localId)
+              .map((op) => op.payload.localId as string)
+          );
           const paged = data.freshConsignments.slice(0, INITIAL_CONSIGNMENT_PAGE_SIZE);
-          setConsignments(paged);
+          setConsignments((prev) => {
+            const stillUnsynced = prev.filter(
+              (item) => item.id.startsWith('local_') && pendingLocalIds.has(item.id)
+            );
+            const merged = [...stillUnsynced, ...paged];
+            void setCachedConsignments(merged);
+            return merged;
+          });
           setHasMoreConsignments(data.freshConsignments.length > INITIAL_CONSIGNMENT_PAGE_SIZE);
-          void setCachedConsignments(paged);
         } else {
           await refreshData();
         }
@@ -285,6 +443,12 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error('Batch sync failed:', err);
       setSyncStatus('failed');
+    } finally {
+      syncInFlightRef.current = false;
+      if (resyncRequestedRef.current && navigator.onLine) {
+        resyncRequestedRef.current = false;
+        void triggerSyncRef.current();
+      }
     }
   }, [user, refreshData, saveQueue]);
 
@@ -426,6 +590,19 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return [localConsignment, ...prev];
     });
     void upsertCachedConsignment(localConsignment);
+
+    // If the browser still reports online (e.g. flaky 3G timeout), schedule an automatic background retry
+    if (navigator.onLine) {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+      }
+      retryTimerRef.current = window.setTimeout(() => {
+        retryTimerRef.current = null;
+        if (navigator.onLine && offlineQueueRef.current.length > 0) {
+          void triggerSyncRef.current();
+        }
+      }, 8000);
+    }
 
     return { success: true, consignment: localConsignment, offlineQueued: true };
   };
@@ -758,6 +935,9 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
         deleteConsignment,
         lookupDriverByMotor,
         lastSyncTime,
+        isUsingCache,
+        lastSyncedCodeUpdates,
+        dismissSyncedCodeUpdates,
       }}
     >
       {children}

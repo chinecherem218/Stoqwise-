@@ -14,10 +14,6 @@ export const CONSIGNMENT_MODAL_OPEN_KEY = 'stoqwise_register_modal_open_v1';
 export const CONSIGNMENT_DRAFT_FIELDS_KEY = 'stoqwise_consignment_draft_fields_v1';
 export const CONSIGNMENT_DRAFT_MEDIA_KEY = 'consignment_modal_media';
 
-export const PORTAL_MODAL_OPEN_KEY = 'stoqwise_portal_modal_open_v1';
-export const PORTAL_DRAFT_FIELDS_KEY = 'stoqwise_portal_draft_fields_v1';
-export const PORTAL_DRAFT_MEDIA_KEY = 'customer_portal_media';
-
 function openMediaDb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !('indexedDB' in window)) {
     return Promise.resolve(null);
@@ -152,9 +148,7 @@ export function hasActiveFormDrafts(): boolean {
     return Boolean(
       document.querySelector('[role="dialog"]') ||
         window.sessionStorage.getItem(CONSIGNMENT_MODAL_OPEN_KEY) === '1' ||
-        window.sessionStorage.getItem(CONSIGNMENT_DRAFT_FIELDS_KEY) ||
-        window.sessionStorage.getItem(PORTAL_MODAL_OPEN_KEY) === '1' ||
-        window.sessionStorage.getItem(PORTAL_DRAFT_FIELDS_KEY)
+        window.sessionStorage.getItem(CONSIGNMENT_DRAFT_FIELDS_KEY)
     );
   } catch {
     return false;

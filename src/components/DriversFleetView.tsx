@@ -762,7 +762,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
                             Receiver: {c.receiverName || 'Unspecified'}
                           </span>
                           <span className="text-xs text-slate-500 capitalize">
-                            · {c.status.replace('_', ' ')}
+                            · {(c.status === 'dispatched' ? 'in_storage' : c.status).replace('_', ' ')}
                           </span>
                         </div>
                         <div className="text-xs text-slate-500 mt-1 flex flex-wrap gap-2">
@@ -888,7 +888,7 @@ export const DriversFleetView: React.FC<DriversFleetViewProps> = ({ onSelectCons
                             Driver: {c.driverName}
                           </span>
                           <span className="text-xs text-slate-500 capitalize">
-                            · {c.status.replace('_', ' ')}
+                            · {(c.status === 'dispatched' ? 'in_storage' : c.status).replace('_', ' ')}
                           </span>
                         </div>
                         <div className="text-xs text-slate-500 mt-1 flex flex-wrap gap-2">

@@ -2094,7 +2094,7 @@ export const gatewayEngine = {
       appName: isMainApp ? 'STOQWISE' : 'STOQWISE SMS Gateway',
       packageId,
       description: isMainApp
-        ? 'Full STOQWISE parcel management, storekeeping, customer waybill portal, and company dashboard Android app.'
+        ? 'Full STOQWISE parcel management, storekeeping, and company dashboard Android app.'
         : 'Dedicated companion Android app that pairs with STOQWISE and transmits queued SMS messages through your company phone SIM card.',
       minAndroidVersion:
         (useGithub ? ghRelease?.minAndroidVersion : undefined) || MIN_ANDROID_VERSION,

@@ -6,57 +6,126 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+interface PWAInstallState {
+  deferredPrompt: BeforeInstallPromptEvent | null;
+  isInstalled: boolean;
+  isInstalling: boolean;
+  isIOS: boolean;
+}
+
+const listeners = new Set<() => void>();
+let initialized = false;
+
+function detectStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+  );
+}
+
+function detectIOS(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase());
+}
+
+const store: PWAInstallState = {
+  deferredPrompt: null,
+  isInstalled: detectStandalone(),
+  isInstalling: false,
+  isIOS: detectIOS(),
+};
+
+function emitChange() {
+  listeners.forEach((listener) => listener());
+}
+
+function initPWAInstallStore() {
+  if (initialized || typeof window === 'undefined') return;
+  initialized = true;
+
+  store.isInstalled = detectStandalone();
+  store.isIOS = detectIOS();
+
+  const standaloneMedia = window.matchMedia('(display-mode: standalone)');
+  const onDisplayModeChange = (event: MediaQueryListEvent) => {
+    if (event.matches) {
+      store.isInstalled = true;
+      store.deferredPrompt = null;
+      store.isInstalling = false;
+      emitChange();
+    }
+  };
+
+  if (typeof standaloneMedia.addEventListener === 'function') {
+    standaloneMedia.addEventListener('change', onDisplayModeChange);
+  } else if (typeof standaloneMedia.addListener === 'function') {
+    standaloneMedia.addListener(onDisplayModeChange);
+  }
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    if (detectStandalone()) {
+      store.isInstalled = true;
+      store.deferredPrompt = null;
+    } else {
+      store.deferredPrompt = e as BeforeInstallPromptEvent;
+    }
+    emitChange();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    store.isInstalled = true;
+    store.deferredPrompt = null;
+    store.isInstalling = false;
+    emitChange();
+  });
+}
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [, forceUpdate] = useState(0);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
-
-    const ua = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(ua));
-
-    const onBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    const onAppInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
-    window.addEventListener('appinstalled', onAppInstalled);
-
+    initPWAInstallStore();
+    const listener = () => forceUpdate((tick) => tick + 1);
+    listeners.add(listener);
     return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
-      window.removeEventListener('appinstalled', onAppInstalled);
+      listeners.delete(listener);
     };
   }, []);
 
-  const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      return true;
+  const install = async (): Promise<boolean> => {
+    if (store.isInstalled || store.isInstalling || !store.deferredPrompt) {
+      return false;
     }
-    return false;
+
+    const promptEvent = store.deferredPrompt;
+    // BeforeInstallPromptEvent is single-use in Chromium; clear it immediately before awaiting.
+    store.deferredPrompt = null;
+    store.isInstalling = true;
+    emitChange();
+
+    try {
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
+      if (outcome === 'accepted') {
+        store.isInstalled = true;
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      store.isInstalling = false;
+      emitChange();
+    }
   };
 
   return {
-    isInstallable: !!deferredPrompt,
-    isInstalled,
-    isIOS,
+    isInstallable: Boolean(store.deferredPrompt) && !store.isInstalled,
+    isInstalled: store.isInstalled,
+    isInstalling: store.isInstalling,
+    isIOS: store.isIOS,
     install,
   };
 }
@@ -85,8 +154,8 @@ export function useOnlineStatus() {
 export const PWAInstallButton: React.FC<{
   className?: string;
   label?: string;
-}> = ({ className = '', label = 'Install App' }) => {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+}> = ({ className = '', label = 'Install STOQWISE' }) => {
+  const { isInstallable, isInstalled, isInstalling, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   if (isInstalled) {
@@ -97,11 +166,12 @@ export const PWAInstallButton: React.FC<{
     return (
       <button
         type="button"
+        disabled={isInstalling}
         onClick={install}
-        className={`inline-flex items-center justify-center gap-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] ${className}`}
+        className={`inline-flex items-center justify-center gap-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] ${className}`}
       >
         <Download className="w-4 h-4 shrink-0" />
-        <span>{label}</span>
+        <span>{isInstalling ? 'Opening prompt…' : label}</span>
       </button>
     );
   }

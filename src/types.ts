@@ -99,6 +99,7 @@ export interface Company {
   referredByCode?: string;
   referredByUsername?: string;
   aiScannerEnabled?: boolean;
+  customerTrackingEnabled?: boolean;
   createdAt: string;
 }
 
@@ -456,8 +457,8 @@ export interface PolicyAcceptanceRecord {
 }
 
 export const CURRENT_POLICY_VERSIONS = {
-  terms_of_service: '4.0',
-  privacy_policy: '4.0',
+  terms_of_service: '4.1',
+  privacy_policy: '4.1',
 } as const;
 
 // ==========================================
@@ -1096,6 +1097,24 @@ export interface SmsGatewayLogRecord {
   updatedAt: string;
 }
 
+export interface SmsGatewayApkInfo {
+  available: boolean;
+  downloadUrl: string;
+  fileName: string;
+  packageId: string;
+  versionName: string;
+  versionCode?: number;
+  sizeBytes?: number;
+  sha256?: string;
+  signingCertSha256?: string;
+  signatureVerified: boolean;
+  minAndroidVersion: string;
+  source: 'stoqwise_local' | 'stoqwise_managed_stream' | 'unavailable';
+  publishedAt?: string;
+  license?: string;
+  projectName?: string;
+}
+
 export interface SmsGatewayDashboardData {
   config: SmsGatewayConfigSummary;
   settings: SmsCompanySettings;
@@ -1103,6 +1122,7 @@ export interface SmsGatewayDashboardData {
   localApkAvailable: boolean;
   apkDownloadUrl: string;
   officialApkUrl: string;
+  apkInfo?: SmsGatewayApkInfo;
   hqAddressMissing: boolean;
   branchesMissingAddress: Array<{
     id: string;
@@ -1122,5 +1142,92 @@ export interface SmsGatewayDashboardData {
     timezone?: string;
   };
 }
+
+// ==========================================
+// STOQWISE AI ASSISTANT TYPES
+// ==========================================
+
+export type AiAttachmentKind = 'image' | 'document';
+
+export interface AiAttachmentMeta {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: AiAttachmentKind;
+  previewDataUrl?: string;
+}
+
+export interface AiSourceCitation {
+  url: string;
+  title?: string;
+}
+
+export interface AiConversationSummary {
+  id: string;
+  title: string;
+  provider: string;
+  model: string;
+  messageCount: number;
+  lastMessagePreview?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiMessageRecord {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  attachments?: AiAttachmentMeta[];
+  sources?: AiSourceCitation[];
+  provider?: string;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  latencyMs?: number;
+  usedWebSearch: boolean;
+  toolsUsed?: string[];
+  createdAt: string;
+}
+
+export interface AiCapabilities {
+  textChat: boolean;
+  streaming: boolean;
+  conversationHistory: boolean;
+  imageUnderstanding: boolean;
+  documentAnalysis: boolean;
+  webSearch: boolean;
+  voiceInput: boolean;
+  voiceOutput: boolean;
+}
+
+export interface AiStatusPayload {
+  available: boolean;
+  provider: string;
+  providerLabel: string;
+  model: string;
+  modelLabel: string;
+  voiceTranscribeModel: string;
+  voiceTtsModel: string;
+  capabilities: AiCapabilities;
+  burstLimitPerMinute: number;
+  maxAttachmentSizeBytes: number;
+  maxAttachmentsPerMessage: number;
+}
+
+export interface AiUsageSummary {
+  totalRequests: number;
+  chatRequests: number;
+  transcribeRequests: number;
+  ttsRequests: number;
+  webSearchRequests: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalConversations: number;
+  failedRequests: number;
+  avgLatencyMs: number;
+  last30DaysRequests: number;
+}
+
 
 

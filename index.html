@@ -85,12 +85,12 @@
           },
           "featureList": [
             "Digital Parcel Registration and Waybill Management",
-            "Assisted Waybill Scanning",
+            "Fast Direct AI Waybill Scanning",
             "World Search Network-Wide Waybill Identification",
+            "Unique Company Identification Codes",
             "Storage Location Management and Parcel Photography",
             "Branch and Department Management",
-            "Company-Specific Customer Portal",
-            "Digital Collection and Dispatch Records"
+            "Digital Collection Records"
           ]
         },
         {
@@ -150,7 +150,30 @@
     </script>
   </head>
   <body class="bg-[#F5F8FF] text-[#101C36] antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <div class="min-h-screen bg-[#F5F8FF] flex items-center justify-center">
+        <div class="text-center space-y-3">
+          <div class="relative w-10 h-10 mx-auto">
+            <div class="w-10 h-10 rounded-full border-3 border-[#EEF4FF] border-t-[#2457D6] border-r-[#FF922E] animate-spin"></div>
+          </div>
+          <p class="text-[#101C36] text-sm font-bold tracking-tight">Loading STOQWISE...</p>
+        </div>
+      </div>
+    </div>
+    <noscript>
+      <main class="min-h-screen bg-[#F5F8FF] text-[#101C36] px-6 py-16">
+        <div class="max-w-3xl mx-auto space-y-4">
+          <h1 class="text-2xl font-bold text-[#101C36]">STOQWISE – Smart Parcel Management Software</h1>
+          <p class="text-sm text-[#334155]">Please enable JavaScript to use STOQWISE.</p>
+          <nav class="flex flex-wrap gap-4 text-sm font-semibold text-[#2457D6]">
+            <a href="/about">About STOQWISE</a>
+            <a href="/register">Register Company</a>
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms of Service</a>
+          </nav>
+        </div>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

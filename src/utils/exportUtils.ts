@@ -57,7 +57,8 @@ function formatDateCell(iso?: string): string {
 }
 
 function formatStatusCell(status: string): string {
-  return (status || '').replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+  const normalized = status === 'dispatched' ? 'in_storage' : status || '';
+  return normalized.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 /**
@@ -185,7 +186,7 @@ export function exportDailySummaryToExcel(stats: any, consignments: Consignment[
       Vehicle: c.vehicleNumber || '',
       Parcels: c.parcelCount,
       Remaining: c.remainingCount,
-      Status: c.status,
+      Status: formatStatusCell(c.status),
       Location: c.storageLocation || '',
     }))
   );

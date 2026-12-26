@@ -215,6 +215,57 @@ async function ensureSchemaColumns(): Promise<void> {
   // Schema DDL is managed via drizzle-kit push (SQL_ADMIN_USER), never executed by runtime SQL_USER.
 }
 
+async function repairTemporaryWaybillCodes(): Promise<void> {
+  try {
+    const tempRows = await db
+      .select({
+        id: consignments.id,
+        companyId: consignments.companyId,
+        code: consignments.code,
+        parcelCount: consignments.parcelCount,
+      })
+      .from(consignments)
+      .where(ilike(consignments.code, 'TEMP-%'));
+
+    if (tempRows.length === 0) return;
+
+    const [activeCodes, deletedCodes] = await Promise.all([
+      db.select({ code: consignments.code }).from(consignments),
+      db.select({ code: deletedWaybillCodes.code }).from(deletedWaybillCodes),
+    ]);
+    const usedCodes = new Set<string>([
+      ...activeCodes.map((r) => r.code.toUpperCase()),
+      ...deletedCodes.map((r) => r.code.toUpperCase()),
+    ]);
+
+    const now = new Date().toISOString();
+    for (const row of tempRows) {
+      const nextCode = generateConsignmentCode(usedCodes, Math.max(1, Number(row.parcelCount) || 1));
+      usedCodes.add(nextCode.toUpperCase());
+      await db
+        .update(consignments)
+        .set({ code: nextCode, updatedAt: now })
+        .where(eq(consignments.id, row.id));
+      await Promise.all([
+        db
+          .update(collections)
+          .set({ consignmentCode: nextCode })
+          .where(and(eq(collections.companyId, row.companyId), eq(collections.consignmentId, row.id))),
+        db
+          .update(damageReports)
+          .set({ consignmentCode: nextCode })
+          .where(and(eq(damageReports.companyId, row.companyId), eq(damageReports.consignmentId, row.id))),
+        db
+          .update(missingReports)
+          .set({ consignmentCode: nextCode })
+          .where(and(eq(missingReports.companyId, row.companyId), eq(missingReports.consignmentCode, row.code))),
+      ]);
+    }
+  } catch (err) {
+    console.warn('[STOQWISE] Could not repair temporary waybill codes on startup:', err);
+  }
+}
+
 export async function ensureLegacyDataMigrated(): Promise<void> {
   if (migrationCompleted) return;
   if (migrationPromise) return migrationPromise;
@@ -225,6 +276,7 @@ export async function ensureLegacyDataMigrated(): Promise<void> {
       const existingRows = await db.select({ id: companies.id }).from(companies).limit(1);
       if (existingRows.length > 0) {
         await ensurePlatformInitialized();
+        await repairTemporaryWaybillCodes();
         migrationCompleted = true;
         return;
       }
@@ -550,6 +602,7 @@ export async function ensureLegacyDataMigrated(): Promise<void> {
       });
 
       await ensurePlatformInitialized();
+      await repairTemporaryWaybillCodes();
       migrationCompleted = true;
     } catch (err) {
       migrationPromise = null;
@@ -588,6 +641,7 @@ function mapCompany(r: typeof companies.$inferSelect): Company {
     referredByCode: r.referredByCode ?? undefined,
     referredByUsername: r.referredByUsername ?? undefined,
     aiScannerEnabled: r.aiScannerEnabled ?? true,
+    customerTrackingEnabled: r.customerTrackingEnabled ?? true,
     createdAt: r.createdAt,
   };
 }
@@ -1417,6 +1471,9 @@ export const stoqwiseDb = {
       }
       if (updates.state !== undefined) setPayload.state = String(updates.state).trim() || 'Lagos';
       if (updates.cacNumber !== undefined) setPayload.cacNumber = updates.cacNumber;
+      if (updates.customerTrackingEnabled !== undefined) {
+        setPayload.customerTrackingEnabled = !!updates.customerTrackingEnabled;
+      }
 
       if (Object.keys(setPayload).length === 0) {
         return this.getCompany(companyId);
@@ -2494,7 +2551,9 @@ export const stoqwiseDb = {
       }
 
       const parcelCount = Math.max(1, Number(data.parcelCount) || 1);
-      const customCode = data.customCode ? data.customCode.trim().toUpperCase() : '';
+      const rawCustomCode = data.customCode ? data.customCode.trim().toUpperCase() : '';
+      // Never persist temporary offline references (e.g. TEMP-3575) as permanent waybill codes.
+      const customCode = rawCustomCode.startsWith('TEMP-') ? '' : rawCustomCode;
       const cleanDriverName = (data.driverName || '').trim();
       const cleanDriverPhone = (data.driverPhone || '').trim();
       const shouldSaveDriver = data.saveDriverToFleet !== false;

@@ -33,7 +33,8 @@ export const SearchFilterView: React.FC<SearchFilterViewProps> = ({
   const [receiverHistory, setReceiverHistory] = useState<any>(null);
 
   const filtered = consignments.filter((c) => {
-    if (status !== 'all' && c.status !== status) return false;
+    const effectiveStatus = c.status === 'dispatched' ? 'in_storage' : c.status;
+    if (status !== 'all' && effectiveStatus !== status) return false;
 
     if (!query.trim()) return true;
     const q = query.trim().toLowerCase();
@@ -163,7 +164,6 @@ export const SearchFilterView: React.FC<SearchFilterViewProps> = ({
             className="w-full py-2.5 px-3 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] focus:bg-white focus:border-[#2457D6] focus:outline-none"
           >
             <option value="all">All Statuses</option>
-            <option value="dispatched">Dispatched</option>
             <option value="in_storage">In Storage</option>
             <option value="partially_collected">Partially Collected</option>
             <option value="collected">Fully Collected</option>
@@ -182,25 +182,22 @@ export const SearchFilterView: React.FC<SearchFilterViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filtered.map((c) => {
             const branch = branches.find((b) => b.id === c.branchId);
+            const displayStatus = c.status === 'dispatched' ? 'in_storage' : c.status;
             const dotClass =
-              c.status === 'collected'
+              displayStatus === 'collected'
                 ? 'bg-emerald-600'
-                : c.status === 'partially_collected'
+                : displayStatus === 'partially_collected'
                 ? 'bg-[#FF922E]'
-                : c.status === 'damaged'
+                : displayStatus === 'damaged'
                 ? 'bg-rose-600'
-                : c.status === 'dispatched'
-                ? 'bg-[#0F766E]'
                 : 'bg-[#2457D6]';
             const textClass =
-              c.status === 'collected'
+              displayStatus === 'collected'
                 ? 'text-emerald-700'
-                : c.status === 'partially_collected'
+                : displayStatus === 'partially_collected'
                 ? 'text-[#B85908]'
-                : c.status === 'damaged'
+                : displayStatus === 'damaged'
                 ? 'text-rose-700'
-                : c.status === 'dispatched'
-                ? 'text-[#0F766E]'
                 : 'text-[#2457D6]';
 
             return (
@@ -215,7 +212,7 @@ export const SearchFilterView: React.FC<SearchFilterViewProps> = ({
                   </span>
                   <span className={`inline-flex items-center gap-1.5 text-xs font-bold capitalize ${textClass}`}>
                     <span className={`w-2 h-2 rounded-full ${dotClass}`} />
-                    <span>{c.status === 'dispatched' ? 'Dispatched' : c.status.replace('_', ' ')}</span>
+                    <span>{displayStatus.replace('_', ' ')}</span>
                   </span>
                 </div>
 

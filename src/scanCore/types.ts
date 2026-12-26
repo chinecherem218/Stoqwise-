@@ -2,7 +2,7 @@
  * STOQWISE ScanCore — Next-Generation Waybill Scanning Engine Types
  *
  * Self-contained contracts shared by the browser image/upload pipeline,
- * the server-side Gemini 3.5 Flash-Lite + online Tesseract OCR engine,
+ * the server-side direct Gemini 3.5 Flash-Lite vision engine,
  * and the STOQWISE parcel registration form.
  */
 
@@ -66,25 +66,6 @@ export interface ScanRawAiExtraction {
   uncertainFields?: string[];
 }
 
-export interface ScanOcrSignal {
-  ok: boolean;
-  text: string;
-  confidence: number;
-  elapsedMs: number;
-  phoneCandidates: string[];
-  hasPaidMark: boolean;
-  hasUnpaidMark: boolean;
-  hasStorekeepingLabel: boolean;
-  error?: string;
-}
-
-export interface ScanConflict {
-  field: keyof ScanWaybillFields;
-  geminiValue: string;
-  ocrValue: string;
-  reason: string;
-}
-
 export interface ScanProgressEvent {
   stage: 'analyzing' | 'preparing' | 'uploading' | 'scanning' | 'verifying' | 'rotating' | 'retrying' | 'done' | 'error';
   message: string;
@@ -95,8 +76,6 @@ export interface ScanCoreResult {
   success: true;
   model: string;
   verified: boolean;
-  ocrUsed: boolean;
-  ocrConfidence?: number;
   passesCompleted: number;
   confidence: ScanConfidence;
   preservedOriginal: boolean;
@@ -111,12 +90,10 @@ export interface ScanCoreResult {
   populatedCount: number;
   uncertainFields: string[];
   warnings: string[];
-  conflictsCount: number;
   contaminationRepaired: boolean;
   elapsedMs: number;
   cached: boolean;
   serverAiMs?: number;
-  serverOcrMs?: number;
   validationMs?: number;
   uploadMs?: number;
   serverTotalMs?: number;
@@ -126,8 +103,6 @@ export interface ScanServerResponse {
   success: true;
   model: string;
   verified: boolean;
-  ocrUsed: boolean;
-  ocrConfidence?: number;
   passesCompleted: number;
   confidence: ScanConfidence;
   suggestedRotationCW?: 90 | 180 | 270;
@@ -135,11 +110,9 @@ export interface ScanServerResponse {
   populatedCount: number;
   uncertainFields: string[];
   warnings: string[];
-  conflictsCount: number;
   contaminationRepaired: boolean;
   cached: boolean;
   aiMs: number;
-  ocrMs?: number;
   validationMs?: number;
   serverTotalMs?: number;
 }

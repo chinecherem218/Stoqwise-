@@ -234,8 +234,8 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
       ? { dot: 'bg-amber-600', text: 'text-amber-700', label: 'Partially Collected' }
       : consignment.status === 'damaged'
       ? { dot: 'bg-rose-600', text: 'text-rose-700', label: 'Damaged' }
-      : consignment.status === 'dispatched'
-      ? { dot: 'bg-[#0F766E]', text: 'text-[#0F766E]', label: 'Dispatched' }
+      : consignment.status === 'dispatched' || consignment.status === 'in_storage'
+      ? { dot: 'bg-[#2457D6]', text: 'text-[#2457D6]', label: 'In Storage' }
       : { dot: 'bg-slate-600', text: 'text-slate-700', label: consignment.status.replace('_', ' ') };
 
   return (
@@ -254,10 +254,12 @@ export const ConsignmentDetailModal: React.FC<ConsignmentDetailModalProps> = ({
             </span>
             <div>
               <h2 className="text-sm sm:text-base font-bold text-white leading-tight">
-                Consignment Dossier
+                {consignment.code.startsWith('TEMP-') ? 'Temporary Offline Reference' : 'Consignment Dossier'}
               </h2>
               <p className="text-xs text-[#C5D6F5] mt-0.5 tabular-nums">
-                Received {new Date(consignment.receivedAt).toLocaleString()}
+                {consignment.code.startsWith('TEMP-')
+                  ? 'Pending sync — permanent code assigns automatically when online'
+                  : `Received ${new Date(consignment.receivedAt).toLocaleString()}`}
               </p>
             </div>
           </div>

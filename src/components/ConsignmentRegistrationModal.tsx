@@ -716,29 +716,38 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
               <div className="w-14 h-14 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto">
                 <CheckCircle className="w-7 h-7" />
               </div>
-              <div>
-                <h3 className="text-xl font-bold text-[#101C36]">
-                  Consignment Registered Successfully
-                </h3>
-                <p className="text-[#5C6F91] text-xs sm:text-sm mt-1">
-                  Permanent Consignment Waybill Code Generated
-                </p>
-              </div>
+              {(() => {
+                const isTempOffline = !isOnline || savedOffline || successCode.startsWith('TEMP-');
+                return (
+                  <>
+                    <div>
+                      <h3 className="text-xl font-bold text-[#101C36]">
+                        {isTempOffline ? 'Waybill Saved Offline' : 'Consignment Registered Successfully'}
+                      </h3>
+                      <p className="text-[#5C6F91] text-xs sm:text-sm mt-1">
+                        {isTempOffline
+                          ? 'Temporary Local Reference — Converts Automatically When Online'
+                          : 'Permanent Consignment Waybill Code Generated'}
+                      </p>
+                    </div>
 
-              <div className="inline-block bg-[#EEF4FF] border border-[#C5D6F5] px-8 py-4 rounded-2xl shadow-xs">
-                <span className="font-mono text-3xl font-bold text-[#2457D6] tracking-widest tabular-nums">
-                  {successCode}
-                </span>
-              </div>
+                    <div className={`inline-block px-8 py-4 rounded-2xl shadow-xs border ${isTempOffline ? 'bg-amber-50 border-amber-200' : 'bg-[#EEF4FF] border-[#C5D6F5]'}`}>
+                      <span className={`font-mono text-3xl font-bold tracking-widest tabular-nums ${isTempOffline ? 'text-amber-700' : 'text-[#2457D6]'}`}>
+                        {successCode}
+                      </span>
+                    </div>
 
-              {(!isOnline || savedOffline || successCode.startsWith('TEMP-')) && (
-                <div className="bg-amber-50 text-amber-800 border border-amber-200 p-3.5 rounded-xl text-xs max-w-md mx-auto">
-                  <p className="font-semibold">Saved Offline</p>
-                  <p className="mt-0.5">
-                    Stored locally with temporary identifier <strong>{successCode}</strong> and will synchronize automatically when online.
-                  </p>
-                </div>
-              )}
+                    {isTempOffline && (
+                      <div className="bg-amber-50 text-amber-900 border border-amber-200 p-3.5 rounded-xl text-xs max-w-md mx-auto leading-relaxed">
+                        <p className="font-semibold">Temporary Offline Reference</p>
+                        <p className="mt-1">
+                          Saved safely on this device as <strong>{successCode}</strong>. As soon as your internet connection returns, STOQWISE will automatically sync this waybill and assign a permanent unique 6-character code based on the parcel count.
+                        </p>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               <div className="flex flex-wrap justify-center gap-2.5 pt-3">
                 {registeredRecord && company && (

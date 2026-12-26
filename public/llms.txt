@@ -28,15 +28,15 @@ STOQWISE is Nigerian parcel management software designed to simplify parcel regi
 2. **Digital Waybill Identification:** Assign unique waybill identification codes while supporting recognition of legacy waybill references.
 3. **Parcel Storage Management:** Organize consignments by storage location for fast retrieval and reduced confusion.
 4. **World Search:** Search for parcels using their complete waybill code across STOQWISE's participating network rather than being restricted to one particular branch. Enter the complete waybill code for accurate results.
-5. **Parcel Collection and Dispatch:** Track which parcels remain in storage and which have been collected or dispatched.
+5. **Parcel Collection Tracking:** Track which parcels remain in storage and which have been collected.
 6. **Customer Communication:** Support communication with recipients when consignments arrive and are ready for collection.
 
 ## Key Features
 
 - Digital Parcel Registration & Waybill Management
-- Assisted Waybill Scanning (when online)
+- Direct AI Waybill Scanning (when online)
 - World Search across STOQWISE's participating network using complete waybill codes
-- Customer Registration Portal (pre-register sender, receiver, and parcel details before visiting the station to reduce manual entry and waiting times; physical receipt and confirmation by transport company staff are still required)
+- Unique Company Identification Codes assigned permanently at registration
 - Storage Location Management & Parcel Photography
 - Branch and Department Management
 - Digital Collection Records & Mobile-Friendly Experience
@@ -55,6 +55,5 @@ STOQWISE is Nigerian parcel management software designed to simplify parcel regi
 - [Home](https://stoqwise.com.ng/): Main STOQWISE parcel management platform
 - [About STOQWISE](https://stoqwise.com.ng/about): Official company profile, origins, workflow, features, mission, vision, and founder information
 - [Register Company](https://stoqwise.com.ng/register): Onboard a transport company onto STOQWISE
-- [Customer Portal](https://stoqwise.com.ng/portal): Company-specific parcel lookup and pre-registration portal
 - [Terms of Service](https://stoqwise.com.ng/terms): Legal agreement and terms
 - [Privacy Policy](https://stoqwise.com.ng/privacy): NDPA 2023 aligned privacy notice

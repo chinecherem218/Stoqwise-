@@ -14,15 +14,14 @@ import {
   Settings,
   X,
   Layers,
-  Link2,
   CreditCard,
   Award,
   MessageSquareText,
+  Sparkles,
 } from 'lucide-react';
 
 export type NavTab =
   | 'dashboard'
-  | 'stockkeeper_desk'
   | 'consignments'
   | 'search'
   | 'collections'
@@ -35,6 +34,7 @@ export type NavTab =
   | 'billing'
   | 'referrals'
   | 'automated_message'
+  | 'ai_assistant'
   | 'notifications'
   | 'management';
 
@@ -42,7 +42,6 @@ interface SidebarProps {
   currentTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   onOpenRegisterModal: () => void;
-  onOpenCustomerPortal?: () => void;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -51,7 +50,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onSelectTab,
   onOpenRegisterModal,
-  onOpenCustomerPortal,
   isMobileOpen,
   onCloseMobile,
 }) => {
@@ -61,7 +59,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const primaryNav = [
     { id: 'dashboard' as NavTab, label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'stockkeeper_desk' as NavTab, label: 'Storekeeper Desk', icon: Layers },
     { id: 'consignments' as NavTab, label: 'Consignments', icon: Package },
     { id: 'search' as NavTab, label: 'Search & Track', icon: Search },
     { id: 'collections' as NavTab, label: 'Collections', icon: CheckCircle2 },
@@ -73,6 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'drivers' as NavTab, label: 'Drivers & Fleet', icon: Truck },
     { id: 'receivers' as NavTab, label: 'Receivers History', icon: Users2 },
     { id: 'automated_message' as NavTab, label: 'Automated Message', icon: MessageSquareText },
+    { id: 'ai_assistant' as NavTab, label: 'AI Assistant', icon: Sparkles },
     { id: 'reports' as NavTab, label: 'Reports & Analytics', icon: BarChart3 },
     { id: 'world_search' as NavTab, label: 'World Search', icon: Globe },
     { id: 'billing' as NavTab, label: 'Subscription & Billing', icon: CreditCard },
@@ -195,23 +193,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="space-y-1">{networkNav.map(renderNavItem)}</div>
           </div>
         </nav>
-
-        {/* Customer Self-Service Waybill Portal Link */}
-        {onOpenCustomerPortal && (
-          <div className="p-3 border-t border-white/10 relative z-10">
-            <button
-              type="button"
-              onClick={() => {
-                onOpenCustomerPortal();
-                onCloseMobile();
-              }}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-3 bg-white/[0.07] hover:bg-white/[0.12] text-white rounded-xl text-xs font-semibold transition-colors border border-white/15 cursor-pointer"
-            >
-              <Link2 className="w-3.5 h-3.5 text-[#FF922E] shrink-0" />
-              <span className="whitespace-nowrap">Customer Waybill Link</span>
-            </button>
-          </div>
-        )}
 
         {/* Company Footer Identity */}
         <div className="px-4 py-3.5 border-t border-white/10 bg-[#0B152A]/60 text-xs relative z-10">

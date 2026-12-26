@@ -1,32 +1,18 @@
 /**
- * STOQWISE ScanCore — Main Server Extraction Orchestrator
+ * STOQWISE ScanCore — Fast Single-Pass Direct AI Extraction Orchestrator
  *
- * Pipeline architecture:
- * 1. Magic-byte MIME verification & size validation (max 15 MB)
- * 2. SHA-256 LRU cache (20 min, 200 entries) + concurrent in-flight dedup
- * 3. TRUE PARALLEL execution:
- *      - Gemini 3.5 Flash-Lite high-res structured vision extraction
- *      - Online-only server Tesseract OCR (local eng.traineddata)
- * 4. Deterministic field classification & zero-contamination firewall
- * 5. Independent OCR <-> Gemini conflict detection (phone Hamming 1-2 & stamps)
- * 6. Fast single-pass exit when clean, confident, and conflict-free!
- *    Selective targeted verification pass (2nd Gemini call) ONLY when:
- *      - user explicitly asks for Deep Re-Scan (`forceVerify: true`)
- *      - OCR <-> Gemini conflict detected
- *      - contamination firewall repaired a merged field
- *      - suspect/incomplete phone number detected
- *      - key field missing (`!toCity || (!senderPhone && !receiverPhone) || (!senderName && !receiverName)`)
- *      - model confidence is not `'high'`
- *      - image condition is degraded (`!== 'clear'`)
- *      - origin equals destination
- *      - populated field count is 0 on a real-sized image
- * 7. Atomic reconciliation preserving verified matches and flagging unresolved disagreements
+ * - Normal scans run strictly ONE high-resolution Gemini 3.5 Flash-Lite call
+ *   (no wasteful automatic 2nd AI call inside the 10-second budget).
+ * - Optional 2nd verification call runs ONLY when the storekeeper explicitly
+ *   requests Verify Scan (`forceVerify: true`) AND >= 3.5s remains in budget.
+ * - Magic-byte MIME validation, SHA-256 LRU cache (20 min, 200 entries),
+ *   and concurrent in-flight request deduplication.
+ * - Zero technical error leakage to storekeepers.
  */
 
 import crypto from 'crypto';
 import {
   classifyRawExtraction,
-  crossCheckWithOcr,
   parseNgPhone,
   type ClassificationResult,
 } from '../../src/scanCore/fieldClassifier.ts';
@@ -34,9 +20,7 @@ import {
   countFilledScanFields,
   type ScanCompanyContext,
   type ScanConfidence,
-  type ScanConflict,
   type ScanImageCondition,
-  type ScanOcrSignal,
   type ScanServerResponse,
   type ScanWaybillFields,
 } from '../../src/scanCore/types.ts';
@@ -47,15 +31,12 @@ import {
   getScanGeminiClient,
   SCANCORE_MODEL,
 } from './geminiClient.ts';
-import { prewarmScanOcr, runServerOcr } from './ocrService.ts';
 
 export const MAX_SCANCORE_BYTES = 15 * 1024 * 1024;
 const CACHE_TTL_MS = 20 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 200;
-const PRIMARY_TIMEOUT_MS = 10_000;
-const VERIFY_TIMEOUT_MS = 9_000;
-const OCR_POST_AI_WAIT_MS = 450;
-const OCR_VERIFY_WAIT_MS = 1_000;
+const TOTAL_SCAN_BUDGET_MS = 10_000;
+const MIN_VERIFY_REMAINING_MS = 3_500;
 
 interface CacheEntry {
   expiresAt: number;
@@ -82,7 +63,6 @@ export interface ScanEngineRequest {
 
 export function prewarmScanCore(): void {
   getScanGeminiClient();
-  prewarmScanOcr();
 }
 
 export function detectImageMimeFromBytes(buf: Buffer, fallback?: string): string | null {
@@ -110,7 +90,6 @@ function getCache(key: string): ScanServerResponse | null {
     cache.delete(key);
     return null;
   }
-  // Refresh LRU position
   cache.delete(key);
   cache.set(key, hit);
   return { ...hit.payload, cached: true };
@@ -124,17 +103,10 @@ function setCache(key: string, payload: ScanServerResponse): void {
   cache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, payload });
 }
 
-function normalizeOrientation(raw: unknown): 90 | 180 | 270 | undefined {
-  const n = Number(raw);
-  if (n === 90 || n === 180 || n === 270) return n;
-  return undefined;
-}
-
 function reconcilePhone(
   key: 'senderPhone' | 'receiverPhone' | 'driverPhone',
   primary: string,
   verified: string,
-  ocrPhones: string[],
   uncertain: Set<string>,
   warnings: string[],
   label: string
@@ -146,24 +118,18 @@ function reconcilePhone(
 
   const pInfo = parseNgPhone(p);
   const vInfo = parseNgPhone(v);
-  const pInOcr = Boolean(pInfo.normalized) && ocrPhones.includes(pInfo.normalized);
-  const vInOcr = Boolean(vInfo.normalized) && ocrPhones.includes(vInfo.normalized);
 
-  if (vInOcr && !pInOcr) return v;
-  if (pInOcr && !vInOcr) return p;
   if (vInfo.isValid && !pInfo.isValid) return v;
   if (pInfo.isValid && !vInfo.isValid) return p;
 
-  // Both valid & different without OCR tie-break: trust 2nd targeted audit AND flag for user review
   uncertain.add(key);
-  warnings.push(`${label} read as "${p}" then "${v}" — double-check digits.`);
+  warnings.push(`${label} differed on re-check — please verify digits.`);
   return v;
 }
 
 function reconcileFields(
   primary: ClassificationResult,
-  verified: ClassificationResult,
-  ocr: ScanOcrSignal | null
+  verified: ClassificationResult
 ): {
   fields: ScanWaybillFields;
   uncertainFields: string[];
@@ -172,7 +138,6 @@ function reconcileFields(
 } {
   const p = primary.fields;
   const v = verified.fields;
-  const ocrPhones = ocr?.ok ? ocr.phoneCandidates : [];
   const uncertain = new Set<string>([...verified.uncertainFields]);
   const warnings = [...verified.warnings];
 
@@ -191,13 +156,11 @@ function reconcileFields(
     if (!a) return b;
     if (!b) return a;
     if (a.toLowerCase() === b.toLowerCase()) return b;
-    // Prefer verified reading when names diverge, but flag for quick storekeeper review
     uncertain.add(key);
-    warnings.push(`${label} read as "${a}" then "${b}" — confirm spelling.`);
+    warnings.push(`${label} differed on re-check — confirm spelling.`);
     return b;
   };
 
-  // Atomic payment reconciliation per fee type
   const resolveFee = (
     statusA: ScanWaybillFields['waybillPaymentStatus'],
     priceA: string,
@@ -211,7 +174,7 @@ function reconcileFields(
     if (statusB === 'paid' && statusA === '') return { status: 'paid', price: '' };
     if (statusA && statusB && statusA !== statusB) {
       uncertain.add(statusKey);
-      warnings.push(`${label} payment status differed between passes — verify stamp.`);
+      warnings.push(`${label} payment status differed — verify on the slip.`);
       return statusB === 'paid' ? { status: 'paid', price: '' } : { status: 'not_paid', price: priceB || priceA };
     }
     const status = statusB || statusA;
@@ -240,15 +203,15 @@ function reconcileFields(
 
   const merged: ScanWaybillFields = {
     senderName: pickName('senderName', p.senderName, v.senderName, 'Sender name'),
-    senderPhone: reconcilePhone('senderPhone', p.senderPhone, v.senderPhone, ocrPhones, uncertain, warnings, 'Sender phone'),
+    senderPhone: reconcilePhone('senderPhone', p.senderPhone, v.senderPhone, uncertain, warnings, 'Sender phone'),
     receiverName: pickName('receiverName', p.receiverName, v.receiverName, 'Receiver name'),
-    receiverPhone: reconcilePhone('receiverPhone', p.receiverPhone, v.receiverPhone, ocrPhones, uncertain, warnings, 'Receiver phone'),
+    receiverPhone: reconcilePhone('receiverPhone', p.receiverPhone, v.receiverPhone, uncertain, warnings, 'Receiver phone'),
     fromCity: pickRichLocation(p.fromCity, v.fromCity),
     toCity: pickRichLocation(p.toCity, v.toCity),
     description: v.description || p.description,
     parcelCount: v.parcelCount > 1 ? v.parcelCount : p.parcelCount > 1 ? p.parcelCount : v.parcelCount,
     driverName: v.driverName || p.driverName,
-    driverPhone: reconcilePhone('driverPhone', p.driverPhone, v.driverPhone, ocrPhones, uncertain, warnings, 'Driver phone'),
+    driverPhone: reconcilePhone('driverPhone', p.driverPhone, v.driverPhone, uncertain, warnings, 'Driver phone'),
     vehicleNumber: v.vehicleNumber || p.vehicleNumber,
     waybillPaymentStatus: wb.status,
     waybillPrice: wb.price,
@@ -264,92 +227,24 @@ function reconcileFields(
   };
 }
 
-function getVerificationReasons(params: {
-  primary: ClassificationResult;
-  confidence: ScanConfidence;
-  populatedCount: number;
-  conflicts: ScanConflict[];
-  imageCondition: ScanImageCondition;
-  bufferBytes: number;
-  forceVerify: boolean;
-  hasRotationSuggestion: boolean;
-}): string[] {
-  if (params.hasRotationSuggestion && !params.forceVerify) {
-    // Rotate upright on the client first before paying for a 2nd verification call
-    return [];
-  }
-  const reasons: string[] = [];
-  if (params.forceVerify) reasons.push('deep verification requested');
-  if (params.conflicts.length > 0) reasons.push(`${params.conflicts.length} OCR disagreement(s)`);
-  if (params.primary.contaminationRepaired) reasons.push('field contamination repaired');
-  if (params.primary.hasSuspectPhone) reasons.push('incomplete/unusual phone number');
-  if (params.confidence !== 'high') reasons.push(`model confidence ${params.confidence}`);
-  const f = params.primary.fields;
-  if (
-    (params.imageCondition === 'blurry' || params.imageCondition === 'low_contrast') &&
-    (params.primary.uncertainFields.length > 0 || !f.senderPhone || !f.receiverPhone)
-  ) {
-    reasons.push(`degraded ${params.imageCondition} with uncertain/missing phone`);
-  }
-  if (params.populatedCount === 0 && params.bufferBytes > 8_000) reasons.push('no fields extracted on first pass');
-  else if (params.populatedCount > 0) {
-    if (!f.toCity) reasons.push('missing destination');
-    if (!f.senderPhone && !f.receiverPhone) reasons.push('missing contact phone');
-    if (!f.senderName && !f.receiverName) reasons.push('missing sender/receiver name');
-    if (f.fromCity && f.toCity && f.fromCity.toLowerCase() === f.toCity.toLowerCase()) {
-      reasons.push('origin matches destination');
-    }
-  }
-  return reasons;
-}
-
-function waitBounded<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  if (ms <= 0) return Promise.resolve(null);
-  return new Promise<T | null>((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve(null);
-      }
-    }, ms);
-    if (typeof timer.unref === 'function') timer.unref();
-    promise
-      .then((val) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(val);
-        }
-      })
-      .catch(() => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(null);
-        }
-      });
-  });
-}
-
 export async function scanWaybillBuffer(req: ScanEngineRequest): Promise<ScanEngineOutcome> {
   if (!req.imageBuffer || req.imageBuffer.length === 0) {
-    return { ok: false, status: 400, error: 'Empty image payload. Please choose a valid waybill photo.' };
+    return { ok: false, status: 400, error: 'Please select a valid waybill photo.' };
   }
   if (req.imageBuffer.length > MAX_SCANCORE_BYTES) {
-    return { ok: false, status: 413, error: 'Image is too large (maximum 15 MB).' };
+    return { ok: false, status: 413, error: 'Photo is too large. Please select a smaller photo.' };
   }
   const mimeType = detectImageMimeFromBytes(req.imageBuffer, req.headerMimeType);
   if (!mimeType) {
-    return { ok: false, status: 400, error: 'Unsupported or corrupted image file. Please select a JPG, PNG, or WebP photo.' };
+    return { ok: false, status: 400, error: 'Unsupported photo format. Please choose a JPG, PNG, or WebP photo.' };
   }
   if (!getScanGeminiClient()) {
-    return { ok: false, status: 503, error: 'AI scanner is not configured on this server (missing GEMINI_API_KEY).' };
+    return { ok: false, status: 503, error: 'Waybill scanning is temporarily unavailable. Please enter the details manually.' };
   }
 
   const imageCondition: ScanImageCondition = req.imageCondition || 'clear';
   const hash = crypto.createHash('sha256').update(req.imageBuffer).digest('hex');
-  const cacheKey = `${req.companyId}:${hash}:${req.forceVerify ? 'v' : 's'}:${req.isRotatedPass ? 'r' : 'u'}`;
+  const cacheKey = `${req.companyId}:${hash}:${req.forceVerify ? 'v' : 's'}`;
 
   if (!req.bypassCache) {
     const cached = getCache(cacheKey);
@@ -361,134 +256,139 @@ export async function scanWaybillBuffer(req: ScanEngineRequest): Promise<ScanEng
 
   const task = (async (): Promise<ScanEngineOutcome> => {
     const serverStartedAt = Date.now();
-    const imageBase64 = req.imageBuffer.toString('base64');
+    const deadlineAt = serverStartedAt + TOTAL_SCAN_BUDGET_MS;
+    const deadlineAc = new AbortController();
+    const deadlineTimer = setTimeout(() => deadlineAc.abort(), TOTAL_SCAN_BUDGET_MS);
+    if (typeof deadlineTimer.unref === 'function') deadlineTimer.unref();
 
-    // Start Gemini 3.5 Flash-Lite AND Online Server Tesseract OCR in TRUE PARALLEL!
-    // Skip redundant OCR when doing a pre-rotation pass — client will re-read upright immediately.
-    const ocrPromise = runServerOcr(req.imageBuffer);
-    const primaryPrompt = buildPrimaryPrompt(imageCondition, req.companyContext, Boolean(req.isRotatedPass));
-    const primaryAi = await callGeminiFlashLite({
-      imageBase64,
-      mimeType,
-      prompt: primaryPrompt,
-      timeoutMs: PRIMARY_TIMEOUT_MS,
-    });
+    try {
+      const imageBase64 = req.imageBuffer.toString('base64');
+      const primaryPrompt = buildPrimaryPrompt(imageCondition, req.companyContext);
+      const primaryTimeout = Math.max(1_000, deadlineAt - Date.now());
 
-    if (!primaryAi.ok) {
-      return { ok: false, status: primaryAi.status, error: primaryAi.message };
-    }
-
-    const valStartAt = Date.now();
-    let totalAiMs = primaryAi.elapsedMs;
-    const primaryClass = classifyRawExtraction(primaryAi.data, req.companyContext);
-    const rawConf = primaryAi.data.confidence;
-    const primaryConf: ScanConfidence = rawConf === 'high' || rawConf === 'medium' || rawConf === 'low' ? rawConf : 'medium';
-    const suggestedRotationCW = req.isRotatedPass ? undefined : normalizeOrientation(primaryAi.data.orientationDegreesCW);
-    const primaryPopulated = countFilledScanFields(primaryClass.fields);
-
-    // Zero wasted OCR wait when rotating upright first; brief bounded wait otherwise
-    // (warm OCR typically finishes in ~380ms BEFORE Gemini returns!).
-    const ocrWaitMs =
-      suggestedRotationCW && !req.forceVerify
-        ? 0
-        : req.forceVerify || primaryConf !== 'high'
-          ? OCR_VERIFY_WAIT_MS
-          : OCR_POST_AI_WAIT_MS;
-    const ocrSignal = await waitBounded(ocrPromise, ocrWaitMs);
-
-    const conflicts = crossCheckWithOcr(primaryClass.fields, ocrSignal);
-    const verifyReasons = getVerificationReasons({
-      primary: primaryClass,
-      confidence: primaryConf,
-      populatedCount: primaryPopulated,
-      conflicts,
-      imageCondition,
-      bufferBytes: req.imageBuffer.length,
-      forceVerify: Boolean(req.forceVerify),
-      hasRotationSuggestion: Boolean(suggestedRotationCW),
-    });
-
-    let finalFields = primaryClass.fields;
-    let finalUncertain = primaryClass.uncertainFields;
-    let finalWarnings = primaryClass.warnings;
-    let finalConf: ScanConfidence = primaryConf;
-    let finalContaminationRepaired = primaryClass.contaminationRepaired;
-    let verified = false;
-    let passesCompleted = 1;
-    let validationMs = Date.now() - valStartAt;
-
-    // Selective targeted verification pass (2nd Gemini call ONLY when real risk exists!)
-    if (verifyReasons.length > 0) {
-      const verifyPrompt = buildVerificationPrompt(
-        primaryClass.fields,
-        ocrSignal,
-        conflicts,
-        verifyReasons,
-        req.companyContext
-      );
-      const verifyAi = await callGeminiFlashLite({
+      let primaryAi = await callGeminiFlashLite({
         imageBase64,
         mimeType,
-        prompt: verifyPrompt,
-        timeoutMs: VERIFY_TIMEOUT_MS,
+        prompt: primaryPrompt,
+        timeoutMs: primaryTimeout,
+        parentSignal: deadlineAc.signal,
       });
 
-      if (verifyAi.ok) {
-        const recStartAt = Date.now();
-        totalAiMs += verifyAi.elapsedMs;
-        verified = true;
-        passesCompleted = 2;
-        const verifyClass = classifyRawExtraction(verifyAi.data, req.companyContext);
-        const reconciled = reconcileFields(primaryClass, verifyClass, ocrSignal);
-        finalFields = reconciled.fields;
-        finalUncertain = reconciled.uncertainFields;
-        finalWarnings = reconciled.warnings;
-        finalContaminationRepaired = reconciled.contaminationRepaired;
-        const vConf = verifyAi.data.confidence;
-        if (vConf === 'high' || vConf === 'medium' || vConf === 'low') {
-          finalConf = vConf;
-        }
-        const remainingConflicts = crossCheckWithOcr(finalFields, ocrSignal);
-        for (const rc of remainingConflicts) {
-          if (!finalUncertain.includes(rc.field)) finalUncertain.push(rc.field);
-          finalWarnings.push(`${rc.reason} — please double-check.`);
-        }
-        validationMs += Date.now() - recStartAt;
-      } else if (conflicts.length > 0) {
-        for (const c of conflicts) {
-          if (!finalUncertain.includes(c.field)) finalUncertain.push(c.field);
-          finalWarnings.push(`${c.reason} — please double-check.`);
+      // Single fast retry only on transient upstream 502/503 if ample time remains in the 10s budget.
+      if (
+        !primaryAi.ok &&
+        primaryAi.retryable &&
+        (primaryAi.status === 503 || primaryAi.status === 502) &&
+        deadlineAt - Date.now() >= 4_500
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const retryTimeout = Math.max(1_000, deadlineAt - Date.now());
+        if (retryTimeout >= 3_500 && !deadlineAc.signal.aborted) {
+          primaryAi = await callGeminiFlashLite({
+            imageBase64,
+            mimeType,
+            prompt: primaryPrompt,
+            timeoutMs: retryTimeout,
+            parentSignal: deadlineAc.signal,
+          });
         }
       }
-    }
 
-    const populatedCount = countFilledScanFields(finalFields);
-    const payload: ScanServerResponse = {
-      success: true,
-      model: SCANCORE_MODEL,
-      verified,
-      ocrUsed: Boolean(ocrSignal?.ok),
-      ocrConfidence: ocrSignal?.ok ? ocrSignal.confidence : undefined,
-      passesCompleted,
-      confidence: finalConf,
-      suggestedRotationCW,
-      extracted: finalFields,
-      populatedCount,
-      uncertainFields: Array.from(new Set(finalUncertain)),
-      warnings: Array.from(new Set(finalWarnings)).slice(0, 6),
-      conflictsCount: conflicts.length,
-      contaminationRepaired: finalContaminationRepaired,
-      cached: false,
-      aiMs: totalAiMs,
-      ocrMs: ocrSignal?.elapsedMs,
-      validationMs,
-      serverTotalMs: Date.now() - serverStartedAt,
-    };
+      if (!primaryAi.ok) {
+        return {
+          ok: false,
+          status: primaryAi.status,
+          error:
+            primaryAi.status === 504
+              ? 'Could not finish scanning right now. Please try again or enter the details manually.'
+              : primaryAi.message,
+        };
+      }
 
-    if (populatedCount > 0) {
-      setCache(cacheKey, payload);
+      const valStartAt = Date.now();
+      let totalAiMs = primaryAi.elapsedMs;
+      const primaryClass = classifyRawExtraction(primaryAi.data, req.companyContext);
+      const rawConf = primaryAi.data.confidence;
+      const primaryConf: ScanConfidence =
+        primaryClass.hasSuspectPhone || primaryClass.uncertainFields.length >= 3
+          ? 'low'
+          : rawConf === 'high' || rawConf === 'medium' || rawConf === 'low'
+            ? rawConf
+            : primaryClass.uncertainFields.length > 0
+              ? 'medium'
+              : 'high';
+
+      let finalFields = primaryClass.fields;
+      let finalUncertain = primaryClass.uncertainFields;
+      let finalWarnings = primaryClass.warnings;
+      let finalConf: ScanConfidence = primaryConf;
+      let finalContaminationRepaired = primaryClass.contaminationRepaired;
+      let verified = false;
+      let passesCompleted = 1;
+      let validationMs = Date.now() - valStartAt;
+
+      // Second AI call runs ONLY when the storekeeper explicitly clicks Verify Scan
+      // and sufficient time remains inside the strict 10-second total budget.
+      const remainingMs = deadlineAt - Date.now();
+      if (req.forceVerify && remainingMs >= MIN_VERIFY_REMAINING_MS) {
+        const reasons = ['explicit verification'];
+        if (primaryClass.hasSuspectPhone) reasons.push('verify phone digits');
+        if (primaryClass.contaminationRepaired) reasons.push('verify field separation');
+        const verifyPrompt = buildVerificationPrompt(primaryClass.fields, reasons, req.companyContext);
+        const verifyAi = await callGeminiFlashLite({
+          imageBase64,
+          mimeType,
+          prompt: verifyPrompt,
+          timeoutMs: remainingMs - 200,
+          parentSignal: deadlineAc.signal,
+        });
+
+        if (verifyAi.ok) {
+          const recStartAt = Date.now();
+          totalAiMs += verifyAi.elapsedMs;
+          verified = true;
+          passesCompleted = 2;
+          const verifyClass = classifyRawExtraction(verifyAi.data, req.companyContext);
+          const reconciled = reconcileFields(primaryClass, verifyClass);
+          finalFields = reconciled.fields;
+          finalUncertain = reconciled.uncertainFields;
+          finalWarnings = reconciled.warnings;
+          finalContaminationRepaired = reconciled.contaminationRepaired;
+          finalConf =
+            verifyClass.hasSuspectPhone || finalUncertain.length >= 3
+              ? 'low'
+              : finalUncertain.length > 0
+                ? 'medium'
+                : 'high';
+          validationMs += Date.now() - recStartAt;
+        }
+      }
+
+      const populatedCount = countFilledScanFields(finalFields);
+      const payload: ScanServerResponse = {
+        success: true,
+        model: SCANCORE_MODEL,
+        verified,
+        passesCompleted,
+        confidence: finalConf,
+        extracted: finalFields,
+        populatedCount,
+        uncertainFields: Array.from(new Set(finalUncertain)),
+        warnings: Array.from(new Set(finalWarnings)).slice(0, 6),
+        contaminationRepaired: finalContaminationRepaired,
+        cached: false,
+        aiMs: totalAiMs,
+        validationMs,
+        serverTotalMs: Date.now() - serverStartedAt,
+      };
+
+      if (populatedCount > 0) {
+        setCache(cacheKey, payload);
+      }
+      return { ok: true, payload };
+    } finally {
+      clearTimeout(deadlineTimer);
     }
-    return { ok: true, payload };
   })();
 
   if (!req.bypassCache) {

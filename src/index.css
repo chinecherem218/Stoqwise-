@@ -41,7 +41,7 @@
     text-wrap: balance;
   }
 
-  input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='range']),
+  input,
   textarea,
   select {
     background-color: #EEF4FF;
@@ -52,19 +52,34 @@
       box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
+  input[type='checkbox'],
+  input[type='radio'],
+  input[type='file'],
+  input[type='range'] {
+    background-color: transparent;
+  }
+
   input::placeholder,
   textarea::placeholder {
     color: #5C6F91;
     opacity: 1;
   }
 
-  input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='range']):focus,
+  input:focus,
   textarea:focus,
   select:focus {
     outline: none;
     background-color: #FFFFFF;
     border-color: #2457D6;
     box-shadow: 0 0 0 3px rgba(36, 87, 214, 0.16);
+  }
+
+  input[type='checkbox']:focus,
+  input[type='radio']:focus,
+  input[type='file']:focus,
+  input[type='range']:focus {
+    background-color: transparent;
+    box-shadow: none;
   }
 }
 

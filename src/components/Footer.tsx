@@ -27,7 +27,7 @@ export const Footer: React.FC<FooterProps> = ({ className = '' }) => {
               <span className="font-bold text-lg tracking-tight text-white">STOQWISE</span>
             </div>
             <p className="text-xs sm:text-[13px] text-slate-300/85 leading-relaxed max-w-md">
-              STOQWISE connects transport carriers and simplifies parcel management and storekeeping. Manage parcel registrations, waybills, storage, dispatch, and collections across branches cleanly.
+              STOQWISE connects transport carriers and simplifies parcel management and storekeeping. Manage parcel registrations, waybills, storage, and collections across branches cleanly.
             </p>
             <div className="flex items-center gap-2 text-xs text-slate-300 pt-1">
               <ShieldCheck className="w-4 h-4 text-[#FF922E] shrink-0" />

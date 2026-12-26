@@ -9,7 +9,6 @@ import {
   Building2,
   MapPin,
   Menu,
-  Link2,
 } from 'lucide-react';
 import { NotificationBell } from './NotificationBell';
 
@@ -17,7 +16,6 @@ interface NavbarProps {
   onToggleMobileMenu: () => void;
   selectedBranchId: string;
   onSelectBranch: (branchId: string) => void;
-  onOpenCustomerPortal?: () => void;
   isNotificationsActive?: boolean;
   onOpenNotifications: () => void;
 }
@@ -26,7 +24,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleMobileMenu,
   selectedBranchId,
   onSelectBranch,
-  onOpenCustomerPortal,
   isNotificationsActive = false,
   onOpenNotifications,
 }) => {
@@ -132,18 +129,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
               )}
             </div>
-
-            {onOpenCustomerPortal && (
-              <button
-                type="button"
-                onClick={onOpenCustomerPortal}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 h-9 bg-[#EEF4FF] hover:bg-[#E0ECFF] text-[#101C36] border border-[#C5D6F5] rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-all active:scale-[0.98] cursor-pointer"
-                title="Customer Pre-Registration Link & Portal"
-              >
-                <Link2 className="w-3.5 h-3.5 text-[#2457D6]" />
-                <span>Customer Portal</span>
-              </button>
-            )}
 
             <NotificationBell
               isActive={isNotificationsActive}
