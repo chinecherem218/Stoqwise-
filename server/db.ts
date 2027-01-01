@@ -40,6 +40,9 @@ import {
   PricingHistoryRecord,
   SubscriptionPayment,
   SubscriptionStatus,
+  SubscriptionTier,
+  STOQWISE_PLAN_CONFIG,
+  normalizeSubscriptionTier,
   TrialApplyScope,
   InAppNotification,
   Referrer,
@@ -175,8 +178,10 @@ async function ensurePlatformInitialized(): Promise<void> {
     .values({
       id: 'default',
       ownerSetupCompleted: false,
-      proPriceNgn: 5000,
-      annualPriceNgn: 50000,
+      proPriceNgn: 10000,
+      annualPriceNgn: 100000,
+      businessPriceNgn: 15000,
+      businessAnnualPriceNgn: 150000,
       trialDays: 14,
       commissionPercentage: 30,
       paymentBankName: 'PalmPay',
@@ -631,6 +636,7 @@ function mapCompany(r: typeof companies.$inferSelect): Company {
     subscriptionStartsAt: r.subscriptionStartsAt ?? undefined,
     subscriptionEndsAt: r.subscriptionEndsAt ?? undefined,
     subscriptionPlanType: (r.subscriptionPlanType as 'trial' | BillingCycle | undefined) ?? undefined,
+    subscriptionTier: normalizeSubscriptionTier(r.subscriptionTier),
     lockedMonthlyPriceNgn: r.lockedMonthlyPriceNgn ?? null,
     lockedAnnualPriceNgn: r.lockedAnnualPriceNgn ?? null,
     isSuspended: !!r.isSuspended,
@@ -659,6 +665,7 @@ function mapUserWithAuth(r: typeof users.$inferSelect): User & { passwordHash: s
     role: r.role as UserRole,
     departmentId: r.departmentId ?? undefined,
     branchId: r.branchId ?? undefined,
+    preferredBranchId: r.preferredBranchId ?? null,
     permissions: r.permissions,
     status: (r.status as 'active' | 'inactive') || 'active',
     createdAt: r.createdAt,
@@ -678,6 +685,7 @@ function mapSubscriptionPayment(r: typeof subscriptionPayments.$inferSelect): Su
     companyName: r.companyName,
     companyCode: r.companyCode,
     planName: r.planName,
+    planTier: normalizeSubscriptionTier(r.planTier),
     billingCycle: (r.billingCycle as BillingCycle) || 'monthly',
     durationDays: r.durationDays ?? ((r.billingCycle === 'annual') ? 365 : 30),
     recordedManually: !!r.recordedManually,
@@ -794,36 +802,63 @@ function mapInAppNotification(r: typeof inAppNotifications.$inferSelect): InAppN
 
 export function computeSubscriptionInfo(
   company: Company,
-  settings?: { proPriceNgn?: number; annualPriceNgn?: number; trialDays?: number }
+  settings?: {
+    proPriceNgn?: number;
+    annualPriceNgn?: number;
+    businessPriceNgn?: number;
+    businessAnnualPriceNgn?: number;
+    trialDays?: number;
+  }
 ): CompanySubscriptionInfo {
   const nowMs = Date.now();
-  const proPriceNgn = settings?.proPriceNgn ?? 5000;
-  const annualPriceNgn = settings?.annualPriceNgn ?? 50000;
-  const renewalMonthlyPriceNgn = company.lockedMonthlyPriceNgn ?? proPriceNgn;
-  const renewalAnnualPriceNgn = company.lockedAnnualPriceNgn ?? annualPriceNgn;
+  const subscriptionTier: SubscriptionTier = normalizeSubscriptionTier(company.subscriptionTier);
+  const planDef = STOQWISE_PLAN_CONFIG[subscriptionTier];
+  const proPriceNgn = settings?.proPriceNgn ?? 10000;
+  const annualPriceNgn = settings?.annualPriceNgn ?? 100000;
+  const businessPriceNgn = settings?.businessPriceNgn ?? 15000;
+  const businessAnnualPriceNgn = settings?.businessAnnualPriceNgn ?? 150000;
+  const renewalMonthlyPriceNgn =
+    subscriptionTier === 'business'
+      ? businessPriceNgn
+      : (company.lockedMonthlyPriceNgn ?? proPriceNgn);
+  const renewalAnnualPriceNgn =
+    subscriptionTier === 'business'
+      ? businessAnnualPriceNgn
+      : (company.lockedAnnualPriceNgn ?? annualPriceNgn);
   const trialDays = settings?.trialDays ?? 14;
+  const maxBranches = planDef.maxBranches;
+  const maxWorkers = planDef.maxWorkers;
+
+  const baseFields = {
+    subscriptionTier,
+    maxBranches,
+    maxWorkers,
+    proPriceNgn,
+    annualPriceNgn,
+    businessPriceNgn,
+    businessAnnualPriceNgn,
+    renewalMonthlyPriceNgn,
+    renewalAnnualPriceNgn,
+    lockedMonthlyPriceNgn: company.lockedMonthlyPriceNgn ?? null,
+    lockedAnnualPriceNgn: company.lockedAnnualPriceNgn ?? null,
+    trialDays,
+    trialStartsAt: company.trialStartsAt,
+    trialEndsAt: company.trialEndsAt,
+    subscriptionStartsAt: company.subscriptionStartsAt,
+    subscriptionEndsAt: company.subscriptionEndsAt,
+  };
 
   if (company.isSuspended) {
     return {
+      ...baseFields,
       effectiveStatus: 'suspended',
-      planName: 'STOQWISE Pro',
+      planName: planDef.label,
       subscriptionPlanType: company.subscriptionPlanType ?? null,
-      proPriceNgn,
-      annualPriceNgn,
-      renewalMonthlyPriceNgn,
-      renewalAnnualPriceNgn,
-      lockedMonthlyPriceNgn: company.lockedMonthlyPriceNgn ?? null,
-      lockedAnnualPriceNgn: company.lockedAnnualPriceNgn ?? null,
-      trialDays,
       daysRemaining: 0,
       hasFullAccess: false,
       isReadOnlyExpired: false,
       isSuspended: true,
       suspendedReason: company.suspendedReason,
-      trialStartsAt: company.trialStartsAt,
-      trialEndsAt: company.trialEndsAt,
-      subscriptionStartsAt: company.subscriptionStartsAt,
-      subscriptionEndsAt: company.subscriptionEndsAt,
     };
   }
 
@@ -831,24 +866,14 @@ export function computeSubscriptionInfo(
   if (subEndMs > nowMs) {
     const activeCycle = company.subscriptionPlanType === 'annual' ? 'annual' : 'monthly';
     return {
+      ...baseFields,
       effectiveStatus: 'active',
-      planName: activeCycle === 'annual' ? 'STOQWISE Pro (Annual)' : 'STOQWISE Pro (Monthly)',
+      planName: `${planDef.label} (${activeCycle === 'annual' ? 'Annual' : 'Monthly'})`,
       subscriptionPlanType: activeCycle,
-      proPriceNgn,
-      annualPriceNgn,
-      renewalMonthlyPriceNgn,
-      renewalAnnualPriceNgn,
-      lockedMonthlyPriceNgn: company.lockedMonthlyPriceNgn ?? null,
-      lockedAnnualPriceNgn: company.lockedAnnualPriceNgn ?? null,
-      trialDays,
       daysRemaining: Math.max(1, Math.ceil((subEndMs - nowMs) / DAY_MS)),
       hasFullAccess: true,
       isReadOnlyExpired: false,
       isSuspended: false,
-      trialStartsAt: company.trialStartsAt,
-      trialEndsAt: company.trialEndsAt,
-      subscriptionStartsAt: company.subscriptionStartsAt,
-      subscriptionEndsAt: company.subscriptionEndsAt,
     };
   }
 
@@ -858,46 +883,26 @@ export function computeSubscriptionInfo(
     const companyTrialWindowDays =
       startMs && trialEndMs > startMs ? Math.max(1, Math.round((trialEndMs - startMs) / DAY_MS)) : trialDays;
     return {
+      ...baseFields,
       effectiveStatus: 'trial',
       planName: `${companyTrialWindowDays}-Day Free Trial`,
       subscriptionPlanType: 'trial',
-      proPriceNgn,
-      annualPriceNgn,
-      renewalMonthlyPriceNgn,
-      renewalAnnualPriceNgn,
-      lockedMonthlyPriceNgn: company.lockedMonthlyPriceNgn ?? null,
-      lockedAnnualPriceNgn: company.lockedAnnualPriceNgn ?? null,
-      trialDays,
       daysRemaining: Math.max(1, Math.ceil((trialEndMs - nowMs) / DAY_MS)),
       hasFullAccess: true,
       isReadOnlyExpired: false,
       isSuspended: false,
-      trialStartsAt: company.trialStartsAt,
-      trialEndsAt: company.trialEndsAt,
-      subscriptionStartsAt: company.subscriptionStartsAt,
-      subscriptionEndsAt: company.subscriptionEndsAt,
     };
   }
 
   return {
+    ...baseFields,
     effectiveStatus: 'expired',
-    planName: 'STOQWISE Pro (Subscription Required)',
+    planName: `${planDef.label} (Subscription Required)`,
     subscriptionPlanType: company.subscriptionPlanType ?? null,
-    proPriceNgn,
-    annualPriceNgn,
-    renewalMonthlyPriceNgn,
-    renewalAnnualPriceNgn,
-    lockedMonthlyPriceNgn: company.lockedMonthlyPriceNgn ?? null,
-    lockedAnnualPriceNgn: company.lockedAnnualPriceNgn ?? null,
-    trialDays,
     daysRemaining: 0,
     hasFullAccess: false,
     isReadOnlyExpired: true,
     isSuspended: false,
-    trialStartsAt: company.trialStartsAt,
-    trialEndsAt: company.trialEndsAt,
-    subscriptionStartsAt: company.subscriptionStartsAt,
-    subscriptionEndsAt: company.subscriptionEndsAt,
   };
 }
 
@@ -1631,6 +1636,7 @@ export const stoqwiseDb = {
       if (updates.role !== undefined) setPayload.role = updates.role;
       if (updates.departmentId !== undefined) setPayload.departmentId = updates.departmentId;
       if (updates.branchId !== undefined) setPayload.branchId = updates.branchId;
+      if (updates.preferredBranchId !== undefined) setPayload.preferredBranchId = updates.preferredBranchId;
       if (updates.permissions !== undefined) setPayload.permissions = updates.permissions;
       if (updates.status !== undefined) setPayload.status = updates.status;
       if (updates.lastLoginAt !== undefined) setPayload.lastLoginAt = updates.lastLoginAt;
@@ -1644,6 +1650,59 @@ export const stoqwiseDb = {
     } catch (err) {
       wrapDbError('updateUser', err);
     }
+  },
+
+  async countActiveBranches(companyId: string): Promise<number> {
+    await ensureLegacyDataMigrated();
+    const rows = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(branches)
+      .where(and(eq(branches.companyId, companyId), eq(branches.status, 'active')));
+    return Number(rows[0]?.count ?? 0);
+  },
+
+  async countActiveWorkers(companyId: string): Promise<number> {
+    await ensureLegacyDataMigrated();
+    const rows = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(users)
+      .where(and(eq(users.companyId, companyId), eq(users.status, 'active')));
+    return Number(rows[0]?.count ?? 0);
+  },
+
+  async resolveValidPreferredBranch(user: User): Promise<string | null> {
+    await ensureLegacyDataMigrated();
+    const companyBranches = await db
+      .select()
+      .from(branches)
+      .where(eq(branches.companyId, user.companyId));
+    const activeBranches = companyBranches.filter((b) => b.status !== 'inactive');
+    const pool = activeBranches.length > 0 ? activeBranches : companyBranches;
+    if (pool.length === 0) return null;
+
+    const canAccessBranch = (branchId: string): boolean => {
+      if (!pool.some((b) => b.id === branchId)) return false;
+      if (user.role === 'admin' || user.permissions?.canAccessAllBranches) return true;
+      return !user.branchId || user.branchId === branchId;
+    };
+
+    if (user.preferredBranchId && canAccessBranch(user.preferredBranchId)) {
+      return user.preferredBranchId;
+    }
+
+    const fallback =
+      (user.branchId && canAccessBranch(user.branchId) ? user.branchId : null) ||
+      pool.find((b) => b.isHeadquarters && canAccessBranch(b.id))?.id ||
+      pool.find((b) => canAccessBranch(b.id))?.id ||
+      null;
+
+    if (user.preferredBranchId !== fallback) {
+      await db
+        .update(users)
+        .set({ preferredBranchId: fallback })
+        .where(and(eq(users.id, user.id), eq(users.companyId, user.companyId)));
+    }
+    return fallback;
   },
 
   async deleteEmployee(
@@ -4216,6 +4275,8 @@ export const stoqwiseDb = {
       accountNumber: s.paymentAccountNumber,
       proPriceNgn: s.proPriceNgn,
       annualPriceNgn: s.annualPriceNgn,
+      businessPriceNgn: s.businessPriceNgn ?? 15000,
+      businessAnnualPriceNgn: s.businessAnnualPriceNgn ?? 150000,
       trialDays: s.trialDays,
     };
     if (includeCommission) {
@@ -4260,6 +4321,7 @@ export const stoqwiseDb = {
     companyId: string;
     userId: string;
     userName: string;
+    planTier?: SubscriptionTier;
     billingCycle?: BillingCycle;
     transferReference?: string;
     evidenceImage: string;
@@ -4278,13 +4340,19 @@ export const stoqwiseDb = {
         throw new ValidationError('Please upload a payment screenshot or receipt evidence.');
       }
 
+      const planTier: SubscriptionTier = normalizeSubscriptionTier(params.planTier);
+      const planDef = STOQWISE_PLAN_CONFIG[planTier];
       const billingCycle: BillingCycle = params.billingCycle === 'annual' ? 'annual' : 'monthly';
       const durationDays = billingCycle === 'annual' ? 365 : 30;
       const amountNgn =
-        billingCycle === 'annual'
+        planTier === 'business'
+          ? billingCycle === 'annual'
+            ? (settings.businessAnnualPriceNgn ?? 150000)
+            : (settings.businessPriceNgn ?? 15000)
+          : billingCycle === 'annual'
           ? (company.lockedAnnualPriceNgn ?? settings.annualPriceNgn)
           : (company.lockedMonthlyPriceNgn ?? settings.proPriceNgn);
-      const planName = billingCycle === 'annual' ? 'STOQWISE Pro (Annual)' : 'STOQWISE Pro (Monthly)';
+      const planName = `${planDef.label} (${billingCycle === 'annual' ? 'Annual' : 'Monthly'})`;
 
       const now = new Date().toISOString();
       const [saved] = await db
@@ -4295,6 +4363,7 @@ export const stoqwiseDb = {
           companyName: company.name,
           companyCode: company.code || '',
           planName,
+          planTier,
           billingCycle,
           durationDays,
           recordedManually: false,
@@ -5028,6 +5097,8 @@ export const stoqwiseDb = {
         settings: {
           proPriceNgn: settings.proPriceNgn,
           annualPriceNgn: settings.annualPriceNgn,
+          businessPriceNgn: settings.businessPriceNgn ?? 15000,
+          businessAnnualPriceNgn: settings.businessAnnualPriceNgn ?? 150000,
           trialDays: settings.trialDays,
           commissionPercentage: Number(settings.commissionPercentage),
           paymentBankName: settings.paymentBankName,
@@ -5312,11 +5383,13 @@ export const stoqwiseDb = {
           throw new ConflictError('Payment status changed concurrently. Refresh and try again.');
         }
 
+        const approvedTier: SubscriptionTier = normalizeSubscriptionTier(paymentRow.planTier);
         const [updatedCompany] = await tx
           .update(companies)
           .set({
             subscriptionStatus: 'active',
             subscriptionPlanType: billingCycle,
+            subscriptionTier: approvedTier,
             subscriptionStartsAt:
               companyRow.subscriptionStartsAt && existingEndMs > nowMs ? companyRow.subscriptionStartsAt : startAt,
             subscriptionEndsAt: endAt,
@@ -5732,6 +5805,8 @@ export const stoqwiseDb = {
         accountNumber: updated.paymentAccountNumber,
         proPriceNgn: updated.proPriceNgn,
         annualPriceNgn: updated.annualPriceNgn,
+        businessPriceNgn: updated.businessPriceNgn ?? 15000,
+        businessAnnualPriceNgn: updated.businessAnnualPriceNgn ?? 150000,
         trialDays: updated.trialDays,
         commissionPercentage: Number(updated.commissionPercentage),
       };
@@ -5781,6 +5856,8 @@ export const stoqwiseDb = {
   async getAdminPricing(): Promise<{
     monthlyPriceNgn: number;
     annualPriceNgn: number;
+    businessPriceNgn: number;
+    businessAnnualPriceNgn: number;
     trialDays: number;
     history: PricingHistoryRecord[];
   }> {
@@ -5793,6 +5870,8 @@ export const stoqwiseDb = {
       return {
         monthlyPriceNgn: settings.proPriceNgn,
         annualPriceNgn: settings.annualPriceNgn,
+        businessPriceNgn: settings.businessPriceNgn ?? 15000,
+        businessAnnualPriceNgn: settings.businessAnnualPriceNgn ?? 150000,
         trialDays: settings.trialDays,
         history: historyRows.map(mapPricingHistory),
       };
@@ -5804,6 +5883,8 @@ export const stoqwiseDb = {
   async adminUpdatePricing(params: {
     monthlyPriceNgn: number;
     annualPriceNgn: number;
+    businessPriceNgn?: number;
+    businessAnnualPriceNgn?: number;
     applyMode: PricingApplyMode;
     confirmed: boolean;
     notes?: string;
@@ -5811,6 +5892,8 @@ export const stoqwiseDb = {
   }): Promise<{
     monthlyPriceNgn: number;
     annualPriceNgn: number;
+    businessPriceNgn: number;
+    businessAnnualPriceNgn: number;
     applyMode: PricingApplyMode;
     affectedCompaniesCount: number;
     historyEntry: PricingHistoryRecord;
@@ -5869,11 +5952,22 @@ export const stoqwiseDb = {
           affectedCount = updatedComps.length;
         }
 
+        const nextBizMonthly =
+          params.businessPriceNgn !== undefined && Number.isFinite(Number(params.businessPriceNgn)) && Number(params.businessPriceNgn) >= 100
+            ? Math.round(Number(params.businessPriceNgn))
+            : (prev.businessPriceNgn ?? 15000);
+        const nextBizAnnual =
+          params.businessAnnualPriceNgn !== undefined && Number.isFinite(Number(params.businessAnnualPriceNgn)) && Number(params.businessAnnualPriceNgn) >= 100
+            ? Math.round(Number(params.businessAnnualPriceNgn))
+            : (prev.businessAnnualPriceNgn ?? 150000);
+
         await tx
           .update(platformSettings)
           .set({
             proPriceNgn: monthly,
             annualPriceNgn: annual,
+            businessPriceNgn: nextBizMonthly,
+            businessAnnualPriceNgn: nextBizAnnual,
             updatedAt: now,
           })
           .where(eq(platformSettings.id, 'default'));
@@ -5908,6 +6002,8 @@ export const stoqwiseDb = {
         return {
           monthlyPriceNgn: monthly,
           annualPriceNgn: annual,
+          businessPriceNgn: nextBizMonthly,
+          businessAnnualPriceNgn: nextBizAnnual,
           applyMode: params.applyMode,
           affectedCompaniesCount: affectedCount,
           historyEntry: mapPricingHistory(histRow),
@@ -6146,6 +6242,7 @@ export const stoqwiseDb = {
     companyId: string;
     subscriptionStatus: SubscriptionStatus;
     subscriptionPlanType?: 'trial' | BillingCycle;
+    subscriptionTier?: SubscriptionTier;
     subscriptionEndsAt?: string;
     extendDays?: number;
     performedBy?: string;
@@ -6159,9 +6256,12 @@ export const stoqwiseDb = {
       const now = new Date().toISOString();
       const nowMs = Date.now();
       const performer = params.performedBy || 'Platform Owner';
-      const prevSummary = `status=${current.subscriptionStatus}, plan=${current.subscriptionPlanType || 'trial'}, endsAt=${current.subscriptionEndsAt || current.trialEndsAt || 'none'}`;
+      const prevSummary = `status=${current.subscriptionStatus}, tier=${current.subscriptionTier || 'pro'}, plan=${current.subscriptionPlanType || 'trial'}, endsAt=${current.subscriptionEndsAt || current.trialEndsAt || 'none'}`;
 
       const updateSet: Record<string, any> = {};
+      if (params.subscriptionTier === 'business' || params.subscriptionTier === 'pro') {
+        updateSet.subscriptionTier = params.subscriptionTier;
+      }
 
       if (params.subscriptionStatus === 'suspended') {
         updateSet.isSuspended = true;
@@ -6276,6 +6376,7 @@ export const stoqwiseDb = {
 
   async adminRecordManualPayment(params: {
     companyId: string;
+    planTier?: SubscriptionTier;
     billingCycle: BillingCycle;
     amountNgn?: number;
     paymentReference?: string;
@@ -6289,6 +6390,8 @@ export const stoqwiseDb = {
   }> {
     try {
       await ensureLegacyDataMigrated();
+      const planTier: SubscriptionTier = normalizeSubscriptionTier(params.planTier);
+      const planDef = STOQWISE_PLAN_CONFIG[planTier];
       const billingCycle: BillingCycle = params.billingCycle === 'annual' ? 'annual' : 'monthly';
       const durationDays = billingCycle === 'annual' ? 365 : 30;
       const performer = params.performedBy || 'Platform Owner';
@@ -6301,9 +6404,13 @@ export const stoqwiseDb = {
         const settingsRows = await tx.select().from(platformSettings).where(eq(platformSettings.id, 'default')).limit(1);
         const settings = settingsRows[0];
         const defaultAmt =
-          billingCycle === 'annual'
-            ? (companyRow.lockedAnnualPriceNgn ?? settings?.annualPriceNgn ?? 50000)
-            : (companyRow.lockedMonthlyPriceNgn ?? settings?.proPriceNgn ?? 5000);
+          planTier === 'business'
+            ? billingCycle === 'annual'
+              ? (settings?.businessAnnualPriceNgn ?? 150000)
+              : (settings?.businessPriceNgn ?? 15000)
+            : billingCycle === 'annual'
+            ? (companyRow.lockedAnnualPriceNgn ?? settings?.annualPriceNgn ?? 100000)
+            : (companyRow.lockedMonthlyPriceNgn ?? settings?.proPriceNgn ?? 10000);
         const finalAmt =
           params.amountNgn !== undefined && Number(params.amountNgn) >= 0 && !isNaN(Number(params.amountNgn))
             ? Math.round(Number(params.amountNgn))
@@ -6318,7 +6425,7 @@ export const stoqwiseDb = {
         const existingEndMs = companyRow.subscriptionEndsAt ? new Date(companyRow.subscriptionEndsAt).getTime() : 0;
         const startAt = existingEndMs > nowMs ? companyRow.subscriptionEndsAt! : now;
         const endAt = addDaysIso(startAt, durationDays);
-        const planName = billingCycle === 'annual' ? 'STOQWISE Pro (Annual)' : 'STOQWISE Pro (Monthly)';
+        const planName = `${planDef.label} (${billingCycle === 'annual' ? 'Annual' : 'Monthly'})`;
 
         const paymentId = `pay_man_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
         const [savedPayment] = await tx
@@ -6329,6 +6436,7 @@ export const stoqwiseDb = {
             companyName: companyRow.name,
             companyCode: companyRow.code,
             planName,
+            planTier,
             billingCycle,
             durationDays,
             recordedManually: true,
@@ -6357,6 +6465,7 @@ export const stoqwiseDb = {
           .set({
             subscriptionStatus: 'active',
             subscriptionPlanType: billingCycle,
+            subscriptionTier: planTier,
             subscriptionStartsAt:
               companyRow.subscriptionStartsAt && existingEndMs > nowMs ? companyRow.subscriptionStartsAt : startAt,
             subscriptionEndsAt: endAt,
@@ -6458,14 +6567,10 @@ export const stoqwiseDb = {
             subscriptionStatus: sub.effectiveStatus,
             subscriptionType:
               sub.effectiveStatus === 'active'
-                ? comp.subscriptionPlanType === 'annual'
-                  ? 'Annual'
-                  : 'Monthly'
+                ? `${sub.subscriptionTier === 'business' ? 'BUSINESS' : 'PRO'} ${comp.subscriptionPlanType === 'annual' ? 'Annual' : 'Monthly'}`
                 : sub.effectiveStatus === 'trial'
                 ? 'Free Trial'
-                : comp.subscriptionPlanType === 'annual'
-                ? 'Annual (Expired)'
-                : 'Monthly',
+                : `${sub.subscriptionTier === 'business' ? 'BUSINESS' : 'PRO'} ${comp.subscriptionPlanType === 'annual' ? 'Annual (Expired)' : 'Monthly'}`,
             amountNgn:
               latestPay?.amountNgn ??
               (comp.subscriptionPlanType === 'annual' ? sub.renewalAnnualPriceNgn : sub.renewalMonthlyPriceNgn),

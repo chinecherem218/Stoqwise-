@@ -62,6 +62,7 @@ export interface User {
   role: UserRole;
   departmentId?: string;
   branchId?: string;
+  preferredBranchId?: string | null;
   permissions: UserPermissions;
   status: 'active' | 'inactive';
   createdAt: string;
@@ -69,9 +70,48 @@ export interface User {
 }
 
 export type SubscriptionStatus = 'trial' | 'active' | 'expired' | 'suspended';
+export type SubscriptionTier = 'pro' | 'business';
 export type BillingCycle = 'monthly' | 'annual';
 export type PricingApplyMode = 'new_only' | 'next_renewal';
 export type TrialApplyScope = 'new_only' | 'existing_trial';
+
+export interface StoqwisePlanDefinition {
+  id: SubscriptionTier;
+  label: string;
+  shortLabel: string;
+  defaultMonthlyPriceNgn: number;
+  defaultAnnualPriceNgn: number;
+  maxBranches: number;
+  maxWorkers: number;
+  tagline: string;
+}
+
+export const STOQWISE_PLAN_CONFIG: Record<SubscriptionTier, StoqwisePlanDefinition> = {
+  pro: {
+    id: 'pro',
+    label: 'STOQWISE PRO',
+    shortLabel: 'PRO',
+    defaultMonthlyPriceNgn: 10000,
+    defaultAnnualPriceNgn: 100000,
+    maxBranches: 2,
+    maxWorkers: 3,
+    tagline: 'For growing dispatch offices with up to 2 branches and 3 staff accounts.',
+  },
+  business: {
+    id: 'business',
+    label: 'STOQWISE BUSINESS',
+    shortLabel: 'BUSINESS',
+    defaultMonthlyPriceNgn: 15000,
+    defaultAnnualPriceNgn: 150000,
+    maxBranches: 4,
+    maxWorkers: 6,
+    tagline: 'Includes all STOQWISE PRO features with double the branch and worker limits.',
+  },
+};
+
+export function normalizeSubscriptionTier(raw?: string | null): SubscriptionTier {
+  return String(raw || '').toLowerCase() === 'business' ? 'business' : 'pro';
+}
 
 export interface Company {
   id: string;
@@ -89,6 +129,7 @@ export interface Company {
   subscriptionStartsAt?: string;
   subscriptionEndsAt?: string;
   subscriptionPlanType?: 'trial' | BillingCycle | null;
+  subscriptionTier?: SubscriptionTier;
   lockedMonthlyPriceNgn?: number | null;
   lockedAnnualPriceNgn?: number | null;
   isSuspended?: boolean;
@@ -106,9 +147,14 @@ export interface Company {
 export interface CompanySubscriptionInfo {
   effectiveStatus: SubscriptionStatus;
   planName: string;
+  subscriptionTier: SubscriptionTier;
   subscriptionPlanType?: 'trial' | BillingCycle | null;
+  maxBranches: number;
+  maxWorkers: number;
   proPriceNgn: number;
   annualPriceNgn: number;
+  businessPriceNgn: number;
+  businessAnnualPriceNgn: number;
   renewalMonthlyPriceNgn: number;
   renewalAnnualPriceNgn: number;
   lockedMonthlyPriceNgn?: number | null;
@@ -131,6 +177,8 @@ export interface PaymentReceivingDetails {
   accountNumber: string;
   proPriceNgn: number;
   annualPriceNgn: number;
+  businessPriceNgn: number;
+  businessAnnualPriceNgn: number;
   trialDays: number;
   commissionPercentage?: number;
 }
@@ -155,6 +203,7 @@ export interface SubscriptionPayment {
   companyName: string;
   companyCode: string;
   planName: string;
+  planTier?: SubscriptionTier;
   billingCycle?: BillingCycle;
   durationDays?: number;
   recordedManually?: boolean;

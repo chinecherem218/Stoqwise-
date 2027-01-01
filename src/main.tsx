@@ -75,8 +75,12 @@ async function checkForNewVersion() {
 
     // Trigger SW check first; if no SW handles it, fall back to a guarded reload.
     await activeRegistration?.update().catch(() => {});
-    if (window.sessionStorage.getItem(RELOADED_VERSION_KEY) === remoteVersion) {
-      return;
+    try {
+      if (window.sessionStorage.getItem(RELOADED_VERSION_KEY) === remoteVersion) {
+        return;
+      }
+    } catch {
+      // Ignore storage access errors on older or restricted browsers
     }
     handleAvailableUpdate(() => reloadOnceSafely(remoteVersion), remoteVersion);
   } catch {

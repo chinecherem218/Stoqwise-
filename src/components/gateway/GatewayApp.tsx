@@ -29,6 +29,7 @@ import { GatewayDocsView } from './GatewayDocsView';
 import { GatewayDownloadView } from './GatewayDownloadView';
 import { GatewayDashboardView } from './GatewayDashboardView';
 import { GatewayAdminConsole } from './GatewayAdminConsole';
+import { PasswordInput } from '../PasswordInput';
 
 type GatewayRoute =
   | 'home'
@@ -620,8 +621,7 @@ export const GatewayApp: React.FC = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">Password</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -631,8 +631,7 @@ export const GatewayApp: React.FC = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 mb-1">Confirm Password</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       required
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
@@ -679,8 +678,7 @@ export const GatewayApp: React.FC = () => {
                         Forgot password?
                       </button>
                     </div>
-                    <input
-                      type="password"
+                    <PasswordInput
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
@@ -775,8 +773,8 @@ export const GatewayApp: React.FC = () => {
                   Sign in via the main STOQWISE Admin Console at <code className="font-mono">/admin</code>, or paste an active platform admin session token below.
                 </p>
                 <div className="flex gap-2">
-                  <input
-                    type="password"
+                  <PasswordInput
+                    wrapperClassName="flex-1"
                     placeholder="Admin Bearer Token"
                     onChange={(e) => setAdminToken(e.target.value)}
                     value={adminToken}

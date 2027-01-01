@@ -79,7 +79,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   onClose,
   onSuccess,
 }) => {
-  const { user, company } = useAuth();
+  const { user, company, savePreferredBranch } = useAuth();
   const { registerConsignment, lookupDriverByMotor, branches, drivers, vehicles, isOnline } = useSync();
 
   const initialDraft = readSessionJson<Partial<ConsignmentDraftFields>>(CONSIGNMENT_DRAFT_FIELDS_KEY);
@@ -119,7 +119,12 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
   );
   const [description, setDescription] = useState(() => initialDraft?.description ?? '');
   const [branchId, setBranchId] = useState(
-    () => initialDraft?.branchId || user?.branchId || branches[0]?.id || ''
+    () =>
+      initialDraft?.branchId ||
+      user?.preferredBranchId ||
+      user?.branchId ||
+      branches[0]?.id ||
+      ''
   );
 
   const [waybillPaymentStatus, setWaybillPaymentStatus] = useState<'paid' | 'not_paid' | ''>(
@@ -319,7 +324,7 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     setParcelCount(blank.parcelCount);
     setStorageLocation('Front Shelf A1');
     setDescription(blank.description);
-    setBranchId(user?.branchId || branches[0]?.id || '');
+    setBranchId(user?.preferredBranchId || user?.branchId || branches[0]?.id || '');
     setPhotos([]);
     setIsDamaged(false);
     setDamageNotes('');
@@ -330,13 +335,37 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
     setStorekeepingPrice(blank.storekeepingPrice);
     setUncertainFields([]);
     savedScrollTopRef.current = 0;
-  }, [user?.branchId, branches]);
+  }, [user?.preferredBranchId, user?.branchId, branches]);
 
+  // Restore saved backend preferred branch and fall back cleanly if deleted or inaccessible
   useEffect(() => {
-    if (!branchId && (user?.branchId || branches[0]?.id)) {
-      setBranchId(user?.branchId || branches[0]?.id || '');
+    if (branches.length === 0) return;
+    const isValidInCompany = (id?: string | null) =>
+      Boolean(id && branches.some((b) => b.id === id && b.status !== 'inactive'));
+    const canAccess = (id?: string | null) => {
+      if (!isValidInCompany(id)) return false;
+      if (user?.role === 'admin' || user?.permissions?.canAccessAllBranches) return true;
+      return !user?.branchId || user.branchId === id;
+    };
+
+    const preferredValid = canAccess(user?.preferredBranchId) ? user!.preferredBranchId! : null;
+    const currentValid = canAccess(branchId);
+
+    if (!currentValid) {
+      const nextFallback =
+        preferredValid ||
+        (canAccess(user?.branchId) ? user!.branchId! : null) ||
+        branches.find((b) => b.isHeadquarters && canAccess(b.id))?.id ||
+        branches.find((b) => canAccess(b.id))?.id ||
+        branches[0]?.id ||
+        '';
+      if (nextFallback && nextFallback !== branchId) {
+        setBranchId(nextFallback);
+      }
+    } else if (preferredValid && !initialDraft?.branchId && branchId !== preferredValid && !isOpen) {
+      setBranchId(preferredValid);
     }
-  }, [branchId, user?.branchId, branches]);
+  }, [branchId, user?.preferredBranchId, user?.branchId, user?.role, user?.permissions?.canAccessAllBranches, branches, isOpen]);
 
   // Hydrate persisted media from IndexedDB when modal opens (survives mobile camera handoff)
   useEffect(() => {
@@ -820,7 +849,13 @@ export const ConsignmentRegistrationModal: React.FC<ConsignmentRegistrationModal
                   </label>
                   <select
                     value={branchId}
-                    onChange={(e) => setBranchId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setBranchId(nextId);
+                      if (nextId) {
+                        void savePreferredBranch(nextId);
+                      }
+                    }}
                     className={inputClass}
                   >
                     {branches.map((b) => (

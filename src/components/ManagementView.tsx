@@ -24,6 +24,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { ModalPortal } from './ModalPortal';
+import { PasswordInput } from './PasswordInput';
 import {
   isHeadquartersBranch,
   isPlaceholderAddress,
@@ -42,7 +43,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
   onOpenWhatsAppInbox,
   initialTab,
 }) => {
-  const { user, company, updateCompany, updateUser } = useAuth();
+  const { user, company, subscription, updateCompany, updateUser } = useAuth();
   const { branches, refreshData } = useSync();
 
   const [activeTab, setActiveTab] = useState<'company' | 'branches' | 'employees' | 'security' | 'audit'>(
@@ -821,10 +822,10 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
         <div className="bg-white/10 p-1.5 rounded-2xl border border-white/15 inline-flex flex-wrap gap-1 max-w-full">
           {[
             { id: 'company', label: 'Company Profile', icon: Building2 },
-            { id: 'branches', label: `Branches (${branches.length})`, icon: MapPin },
-            { id: 'employees', label: `Employees (${employees.length})`, icon: Users },
+            { id: 'branches', label: `Branches (${branches.length}${subscription?.maxBranches ? `/${subscription.maxBranches}` : ''})`, icon: MapPin },
+            { id: 'employees', label: `Employees (${employees.length}${subscription?.maxWorkers ? `/${subscription.maxWorkers}` : ''})`, icon: Users },
             { id: 'security', label: 'Account Security', icon: Key },
-            { id: 'audit', label: `Audit Trail (${auditLogs.length})`, icon: History },
+            { id: 'audit', label: 'Audit Trails', icon: History },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -981,6 +982,9 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
             <h3 className="font-bold text-base text-[#101C36] mb-1">Add Operational Branch / Terminal</h3>
             <p className="text-xs text-slate-500 mb-4">
               Configure stations, depots, and parcel hubs operated by your company.
+              {subscription?.maxBranches
+                ? ` Active branches: ${branches.filter((b) => b.status === 'active').length} of ${subscription.maxBranches} included on your ${subscription.subscriptionTier === 'business' ? 'STOQWISE BUSINESS' : 'STOQWISE PRO'} plan.`
+                : ''}
             </p>
 
             <form onSubmit={handleCreateBranch} className="space-y-4">
@@ -1168,6 +1172,9 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
             <h3 className="font-bold text-base text-[#101C36] mb-1">Create Employee Account</h3>
             <p className="text-xs text-slate-500 mb-4">
               Assign login credentials, company role, assigned branch, and operational permissions.
+              {subscription?.maxWorkers
+                ? ` Active workers: ${employees.filter((e) => e.status === 'active').length} of ${subscription.maxWorkers} included on your ${subscription.subscriptionTier === 'business' ? 'STOQWISE BUSINESS' : 'STOQWISE PRO'} plan.`
+                : ''}
             </p>
 
             <form onSubmit={handleCreateEmployee} className="space-y-5">
@@ -1272,8 +1279,7 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-[#101C36] mb-1">Password *</label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     required
                     value={empPassword}
                     onChange={(e) => setEmpPassword(e.target.value)}
@@ -1682,53 +1688,44 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
                 <label className="block text-xs font-semibold text-[#101C36] mb-1.5">
                   Current Password *
                 </label>
-                <div className="relative">
-                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2457D6]" />
-                  <input
-                    type="password"
-                    required
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    placeholder="Enter your existing password"
-                    className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
-                  />
-                </div>
+                <PasswordInput
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Enter your existing password"
+                  leftIcon={<Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2457D6] pointer-events-none z-10" />}
+                  className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#101C36] mb-1.5">
                   New Password * (Min 6 chars)
                 </label>
-                <div className="relative">
-                  <Key className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2457D6]" />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Enter new password"
-                    className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
-                  />
-                </div>
+                <PasswordInput
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Enter new password"
+                  leftIcon={<Key className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2457D6] pointer-events-none z-10" />}
+                  className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#101C36] mb-1.5">
                   Confirm New Password *
                 </label>
-                <div className="relative">
-                  <Key className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2457D6]" />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={confirmNewPassword}
-                    onChange={(e) => setConfirmNewPassword(e.target.value)}
-                    placeholder="Re-enter new password"
-                    className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
-                  />
-                </div>
+                <PasswordInput
+                  required
+                  minLength={6}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  leftIcon={<Key className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2457D6] pointer-events-none z-10" />}
+                  className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
+                />
               </div>
             </div>
 
@@ -1756,16 +1753,13 @@ export const ManagementView: React.FC<ManagementViewProps> = ({
       {/* 5. AUDIT TRAIL */}
       {activeTab === 'audit' && (
         <div className="bg-white rounded-3xl border border-[#DCE6FA] overflow-hidden shadow-xs">
-          <div className="px-6 py-4 bg-[#EEF4FF] border-b border-[#DCE6FA] flex justify-between items-center">
+          <div className="px-6 py-4 bg-[#EEF4FF] border-b border-[#DCE6FA]">
             <div>
-              <h3 className="font-bold text-base text-[#101C36]">Company Audit History Log</h3>
+              <h3 className="font-bold text-base text-[#101C36]">Audit Trails</h3>
               <p className="text-xs text-slate-600 mt-0.5">
                 Immutable audit records of registrations, updates, collections, and damage logs
               </p>
             </div>
-            <span className="text-xs font-bold text-[#2457D6] tabular-nums">
-              {auditLogs.length} events
-            </span>
           </div>
 
           <div className="overflow-x-auto">

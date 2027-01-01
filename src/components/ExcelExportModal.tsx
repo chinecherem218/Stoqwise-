@@ -143,7 +143,7 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
                   <p className="text-xs text-slate-600 leading-relaxed">
                     {subscription?.isSuspended
                       ? 'Your company account is currently suspended. Please review billing or contact support.'
-                      : `Your ${subscription?.trialDays ?? 14}-day free trial or STOQWISE Pro subscription has ended. Your existing parcel records remain safely stored, and Excel export resumes once STOQWISE Pro (from ₦${(subscription?.renewalMonthlyPriceNgn ?? subscription?.proPriceNgn ?? 5000).toLocaleString()}/month) is activated.`}
+                      : `Your ${subscription?.trialDays ?? 14}-day free trial or STOQWISE subscription has ended. Your existing parcel records remain safely stored, and Excel export resumes once STOQWISE PRO (₦${(subscription?.proPriceNgn ?? 10000).toLocaleString()}/month) or STOQWISE BUSINESS (₦${(subscription?.businessPriceNgn ?? 15000).toLocaleString()}/month) is activated.`}
                   </p>
                 </div>
               </div>

@@ -164,6 +164,78 @@ function inferClientMime(file: File): string {
   return file.type || 'application/octet-stream';
 }
 
+function encodeMonoWav16k(chunks: Float32Array[], inputSampleRate: number): Blob {
+  const totalLength = chunks.reduce((sum, c) => sum + c.length, 0);
+  const merged = new Float32Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+
+  const targetRate = 16000;
+  const sampleRate = Math.min(inputSampleRate, targetRate);
+  let samples = merged;
+  if (inputSampleRate > targetRate) {
+    const ratio = inputSampleRate / targetRate;
+    const newLength = Math.max(1, Math.round(merged.length / ratio));
+    samples = new Float32Array(newLength);
+    for (let i = 0; i < newLength; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(merged.length, Math.floor((i + 1) * ratio));
+      let acc = 0;
+      let count = 0;
+      for (let j = start; j < end; j++) {
+        acc += merged[j];
+        count++;
+      }
+      samples[i] = count > 0 ? acc / count : merged[start] || 0;
+    }
+  }
+
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const writeString = (pos: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(pos + i, str.charCodeAt(i));
+    }
+  };
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+  let dataOffset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(dataOffset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    dataOffset += 2;
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+function getMicErrorMessage(err: any): string {
+  const name = String(err?.name || '');
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Microphone access was denied. Please allow microphone permission in your browser settings and try again.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No microphone was found on this device. Please connect a microphone and try again.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Your microphone is currently in use by another app. Close it and try again.';
+  }
+  return 'Could not start voice recording on this device. Please try again.';
+}
+
 export const AiAssistantView: React.FC = () => {
   const { user } = useAuth();
 
@@ -202,6 +274,8 @@ export const AiAssistantView: React.FC = () => {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordingChunksRef = useRef<Blob[]>([]);
+  const wavCleanupRef = useRef<(() => Promise<Blob | null>) | null>(null);
+  const activeStreamRef = useRef<MediaStream | null>(null);
 
   // Text-to-speech playback state
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -219,6 +293,7 @@ export const AiAssistantView: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const stopAudioPlayback = useCallback(() => {
@@ -238,11 +313,22 @@ export const AiAssistantView: React.FC = () => {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
+      if (activeStreamRef.current) {
+        activeStreamRef.current.getTracks().forEach((t) => t.stop());
+        activeStreamRef.current = null;
+      }
     };
   }, [stopAudioPlayback]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: sending ? 'auto' : 'smooth' });
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    // Scroll only inside the chat message container (never the outer page/footer)
+    // and avoid pulling users down if they scrolled up to read earlier messages.
+    if (distanceFromBottom < 160) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [messages.length, streamingText, sending]);
 
   useEffect(() => {
@@ -416,26 +502,137 @@ export const AiAssistantView: React.FC = () => {
     }
   };
 
+  const submitVoiceBlob = async (blob: Blob) => {
+    if (!blob || blob.size < 200) {
+      setErrorBanner('Recording was too short or silent. Please tap the mic, speak clearly, then tap again to stop.');
+      return;
+    }
+
+    setIsTranscribing(true);
+    try {
+      const base64Audio = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const s = String(reader.result || '');
+          const idx = s.indexOf(',');
+          resolve(idx >= 0 ? s.slice(idx + 1) : s);
+        };
+        reader.onerror = () => reject(new Error('Failed to encode audio.'));
+        reader.readAsDataURL(blob);
+      });
+
+      const res = await fetch('/api/ai/transcribe', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          audio: base64Audio,
+          mimeType: (blob.type || 'audio/wav').split(';')[0],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.text) {
+        setErrorBanner(data.error || 'Could not transcribe your voice message. Please try again.');
+        return;
+      }
+      setInput((prev) => (prev.trim() ? `${prev.trim()} ${data.text}` : data.text));
+      textareaRef.current?.focus();
+    } catch {
+      setErrorBanner('Network error while transcribing voice input.');
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
   const handleToggleRecording = async () => {
     if (isTranscribing) return;
     if (isRecording) {
-      mediaRecorderRef.current?.stop();
       setIsRecording(false);
+      if (wavCleanupRef.current) {
+        const stopWav = wavCleanupRef.current;
+        wavCleanupRef.current = null;
+        const wavBlob = await stopWav();
+        if (wavBlob) {
+          await submitVoiceBlob(wavBlob);
+        } else {
+          setErrorBanner('Recording was too short or silent. Please try again.');
+        }
+        return;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
       return;
     }
     setErrorBanner(null);
 
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (!navigator.mediaDevices?.getUserMedia) {
       setErrorBanner('Voice recording is not supported in this browser.');
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      activeStreamRef.current = stream;
+
+      // Prefer clean 16kHz mono PCM WAV capture (universally accepted across Chrome, Safari, Firefox & Android WebView)
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          const ctx = new AudioCtx();
+          if (ctx.state === 'suspended') {
+            await ctx.resume().catch(() => {});
+          }
+          const source = ctx.createMediaStreamSource(stream);
+          const processor = ctx.createScriptProcessor(4096, 1, 1);
+          const pcmChunks: Float32Array[] = [];
+          const inputSampleRate = ctx.sampleRate || 44100;
+
+          processor.onaudioprocess = (evt) => {
+            const channel = evt.inputBuffer.getChannelData(0);
+            pcmChunks.push(new Float32Array(channel));
+          };
+
+          source.connect(processor);
+          processor.connect(ctx.destination);
+
+          wavCleanupRef.current = async () => {
+            try {
+              processor.disconnect();
+              source.disconnect();
+            } catch {
+              // Ignore disconnect errors
+            }
+            stream.getTracks().forEach((t) => t.stop());
+            activeStreamRef.current = null;
+            try {
+              await ctx.close();
+            } catch {
+              // Ignore close errors
+            }
+            if (pcmChunks.length === 0) return null;
+            return encodeMonoWav16k(pcmChunks, inputSampleRate);
+          };
+
+          setIsRecording(true);
+          return;
+        } catch {
+          // Fall back to MediaRecorder below
+        }
+      }
+
+      if (typeof MediaRecorder === 'undefined') {
+        stream.getTracks().forEach((t) => t.stop());
+        activeStreamRef.current = null;
+        setErrorBanner('Voice recording is not supported in this browser.');
+        return;
+      }
+
       const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/webm')
         ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+        ? 'audio/mp4'
         : '';
       const recorder = preferredMime
         ? new MediaRecorder(stream, { mimeType: preferredMime })
@@ -450,51 +647,18 @@ export const AiAssistantView: React.FC = () => {
 
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        activeStreamRef.current = null;
         const blob = new Blob(recordingChunksRef.current, {
           type: recorder.mimeType || 'audio/webm',
         });
-        if (blob.size === 0) return;
-
-        setIsTranscribing(true);
-        try {
-          const base64Audio = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-              const s = String(reader.result || '');
-              const idx = s.indexOf(',');
-              resolve(idx >= 0 ? s.slice(idx + 1) : s);
-            };
-            reader.onerror = () => reject(new Error('Failed to encode audio.'));
-            reader.readAsDataURL(blob);
-          });
-
-          const res = await fetch('/api/ai/transcribe', {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({
-              audio: base64Audio,
-              mimeType: (blob.type || 'audio/webm').split(';')[0],
-            }),
-          });
-          const data = await res.json();
-          if (!res.ok || !data.success) {
-            setErrorBanner(data.error || 'Could not transcribe your voice message.');
-            return;
-          }
-          setInput((prev) => (prev.trim() ? `${prev.trim()} ${data.text}` : data.text));
-          textareaRef.current?.focus();
-        } catch {
-          setErrorBanner('Network error while transcribing voice input.');
-        } finally {
-          setIsTranscribing(false);
-        }
+        await submitVoiceBlob(blob);
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       setIsRecording(true);
-    } catch {
-      setErrorBanner('Microphone access was denied. Please allow microphone permission and try again.');
+    } catch (err) {
+      setErrorBanner(getMicErrorMessage(err));
     }
   };
 
@@ -574,7 +738,8 @@ export const AiAssistantView: React.FC = () => {
       setAttachments([]);
     }
 
-    const abortController = new AbortController();
+    const canStream = typeof TextDecoder !== 'undefined' && typeof ReadableStream !== 'undefined';
+    const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
     streamAbortRef.current = abortController;
 
     let convId = activeConversationId;
@@ -585,7 +750,7 @@ export const AiAssistantView: React.FC = () => {
           method: 'POST',
           headers: authHeaders,
           body: JSON.stringify({}),
-          signal: abortController.signal,
+          ...(abortController ? { signal: abortController.signal } : {}),
         });
         const createData = await createRes.json();
         if (!createRes.ok || !createData.conversation?.id) {
@@ -622,7 +787,7 @@ export const AiAssistantView: React.FC = () => {
           message: text,
           webSearch: useSearch,
           reasoningMode,
-          stream: true,
+          stream: canStream,
           attachments: currentAttachments.map((a) => ({
             name: a.name,
             mimeType: a.mimeType,
@@ -630,7 +795,7 @@ export const AiAssistantView: React.FC = () => {
             previewDataUrl: a.previewDataUrl,
           })),
         }),
-        signal: abortController.signal,
+        ...(abortController ? { signal: abortController.signal } : {}),
       });
 
       if (!response.ok) {
@@ -640,7 +805,12 @@ export const AiAssistantView: React.FC = () => {
       }
 
       const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('text/event-stream') && response.body) {
+      if (
+        canStream &&
+        contentType.includes('text/event-stream') &&
+        response.body &&
+        typeof response.body.getReader === 'function'
+      ) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -872,7 +1042,7 @@ export const AiAssistantView: React.FC = () => {
         <div className="p-3 border-t border-slate-200 bg-white space-y-2">
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="font-bold text-[#101C36] truncate">
-              {status?.modelLabel || 'Gemini Helium'}
+              {status?.modelLabel || 'STOQWISE AI'}
             </span>
             <button
               type="button"
@@ -958,7 +1128,10 @@ export const AiAssistantView: React.FC = () => {
         </header>
 
         {/* Scrollable Chat Messages */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
+        <div
+          ref={messagesContainerRef}
+          className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-5 space-y-5"
+        >
           {errorBanner && (
             <div className="max-w-3xl mx-auto rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 flex items-start justify-between gap-2.5">
               <div className="flex items-start gap-2">
@@ -1265,18 +1438,12 @@ export const AiAssistantView: React.FC = () => {
                 rows={1}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void sendMessage();
-                  }
-                }}
                 placeholder={
                   isRecording
                     ? 'Recording voice... tap mic to stop & transcribe'
                     : isTranscribing
                     ? 'Transcribing your voice...'
-                    : 'Message AI Assistant... (Enter to send, Shift+Enter for new line)'
+                    : 'Message STOQWISE AI... (Press Enter for new line)'
                 }
                 disabled={sending}
                 className="w-full resize-none bg-transparent px-2.5 py-1.5 text-sm text-[#101C36] placeholder:text-slate-400 focus:outline-none max-h-[160px]"
@@ -1339,7 +1506,7 @@ export const AiAssistantView: React.FC = () => {
                         ? 'bg-[#EEF4FF] border-[#2457D6] text-[#2457D6]'
                         : 'border-transparent text-slate-600 hover:bg-white hover:text-[#2457D6]'
                     }`}
-                    title="Toggle live Google Search grounding"
+                    title="Toggle live web search"
                   >
                     <Globe className="w-4 h-4" />
                     <span className="hidden sm:inline">Web Search</span>
@@ -1356,8 +1523,8 @@ export const AiAssistantView: React.FC = () => {
                     }`}
                     title={
                       reasoningMode === 'fast'
-                        ? 'Fast mode (Gemini 3.5 Flash-Lite) — click to switch to Deep reasoning'
-                        : 'Deep reasoning mode (Gemini Helium) — click to switch to Fast'
+                        ? 'Fast mode (STOQWISE AI) — click to switch to Deep reasoning'
+                        : 'Deep reasoning mode (STOQWISE AI) — click to switch to Fast'
                     }
                   >
                     <Sparkles className="w-3.5 h-3.5" />

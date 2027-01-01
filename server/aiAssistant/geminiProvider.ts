@@ -12,13 +12,23 @@ import {
 } from './types.ts';
 
 // Benchmarked speed & cost sweet spot:
-// - gemini-3.5-flash-lite + minimal thinking: ~0.9–1.3s avg response, huge context, multimodal, search & function calling
-// - gemini-helium + low thinking: deeper reasoning for complex multi-step questions (~3s)
+// - Fast mode: gemini-3.5-flash-lite + minimal thinking (~0.7–1.8s response)
+// - Deep mode: gemini-3.5-flash-lite + high thinking (~3–5s, vs 26–96s on gemini-helium!)
+// Override via AI_MODEL / AI_DEEP_MODEL / AI_DEEP_THINKING_LEVEL if needed.
 const DEFAULT_CHAT_MODEL = (process.env.AI_MODEL || 'gemini-3.5-flash-lite').trim();
-const DEFAULT_DEEP_MODEL = (process.env.AI_DEEP_MODEL || 'gemini-helium').trim();
+const DEFAULT_DEEP_MODEL = (process.env.AI_DEEP_MODEL || 'gemini-3.5-flash-lite').trim();
 const DEFAULT_TRANSCRIBE_MODEL = (process.env.AI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe').trim();
 const DEFAULT_TTS_MODEL = (process.env.AI_TTS_MODEL || 'gemini-3.8-flash-lite-tts').trim();
 const ALLOWED_TTS_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+
+function normalizeAudioMime(raw: string): string {
+  const base = raw.split(';')[0].trim().toLowerCase();
+  if (base === 'video/webm') return 'audio/webm';
+  if (base === 'audio/x-m4a' || base === 'audio/m4a' || base === 'video/mp4') return 'audio/mp4';
+  if (base === 'audio/x-wav' || base === 'audio/wave' || base === 'audio/vnd.wave') return 'audio/wav';
+  if (base === 'audio/mp3' || base === 'audio/x-mp3') return 'audio/mpeg';
+  return base || 'audio/wav';
+}
 
 const TEXT_DOC_MIME_PREFIXES = ['text/'];
 const TEXT_DOC_EXACT_MIMES = new Set([
@@ -286,14 +296,17 @@ function buildConversationInput(req: AiChatRequest): Array<Record<string, unknow
   return steps;
 }
 
+export function formatAiModelDisplayName(modelId: string): string {
+  const lower = String(modelId || '').toLowerCase();
+  if (lower.includes('helium')) return 'STOQWISE AI 2.5';
+  if (lower.includes('3.5-flash-lite') || lower.includes('flash-lite')) return 'STOQWISE AI 3.5';
+  if (lower.includes('transcribe')) return 'STOQWISE AI Voice';
+  if (lower.includes('tts')) return 'STOQWISE AI Speech';
+  return 'STOQWISE AI';
+}
+
 function getFriendlyModelLabel(modelId: string): string {
-  const lower = modelId.toLowerCase();
-  if (lower === 'gemini-3.5-flash-lite') return 'Gemini 3.5 Flash-Lite (Fast)';
-  if (lower === 'gemini-helium') return 'Gemini Helium';
-  if (lower === 'gemini-4-neon') return 'Gemini 4 Neon';
-  if (lower === 'gemini-4-carbon') return 'Gemini 4 Carbon';
-  if (lower === 'gemini-4-argon') return 'Gemini 4 Argon';
-  return modelId;
+  return formatAiModelDisplayName(modelId);
 }
 
 function getFriendlyToolStatus(toolName: string): string {
@@ -330,7 +343,7 @@ function stripMarkdownForSpeech(input: string): string {
 
 export class GeminiAiProvider implements AiProviderAdapter {
   public readonly id = 'gemini';
-  public readonly label = 'Google Gemini';
+  public readonly label = 'STOQWISE AI';
   public readonly defaultModel = DEFAULT_CHAT_MODEL;
   public readonly defaultModelLabel = getFriendlyModelLabel(DEFAULT_CHAT_MODEL);
   public readonly transcribeModel = DEFAULT_TRANSCRIBE_MODEL;
@@ -363,7 +376,7 @@ export class GeminiAiProvider implements AiProviderAdapter {
     const isDeep = req.reasoningMode === 'deep';
     const activeModel = (req.model || (isDeep ? DEFAULT_DEEP_MODEL : this.defaultModel)).trim();
     const thinkingLevel = isDeep
-      ? (process.env.AI_DEEP_THINKING_LEVEL || 'low').trim().toLowerCase()
+      ? (process.env.AI_DEEP_THINKING_LEVEL || 'high').trim().toLowerCase()
       : (process.env.AI_THINKING_LEVEL || 'minimal').trim().toLowerCase();
 
     const tools: Array<Record<string, unknown>> = [];
@@ -406,9 +419,16 @@ export class GeminiAiProvider implements AiProviderAdapter {
           requestBody.tools = tools;
         }
 
+        const requestOptions: Record<string, unknown> = {
+          maxRetries: req.enableWebSearch ? 0 : 1,
+          timeout: req.enableWebSearch ? 18_000 : 35_000,
+        };
+        if (req.signal) {
+          requestOptions.fetch_options = { signal: req.signal };
+        }
         const stream = (await client.interactions.create(
           requestBody as any,
-          req.signal ? ({ fetch_options: { signal: req.signal } } as any) : undefined
+          requestOptions as any
         )) as unknown as AsyncIterable<any>;
 
         const collectedSteps: Array<Record<string, unknown>> = [];
@@ -616,7 +636,16 @@ export class GeminiAiProvider implements AiProviderAdapter {
         toolsUsed,
       };
     } catch (err) {
-      throw classifyProviderError(err, 'AI Assistant');
+      const classified = classifyProviderError(err, 'AI Assistant');
+      if (req.enableWebSearch && classified.code === 'rate_limited') {
+        throw new AiProviderError(
+          'Live web search is temporarily unavailable because the server search quota is currently exhausted. Turn off Web Search to ask STOQWISE AI directly, or try again once search quota is restored.',
+          429,
+          'web_search_quota_exceeded',
+          false
+        );
+      }
+      throw classified;
     }
   }
 
@@ -627,29 +656,73 @@ export class GeminiAiProvider implements AiProviderAdapter {
   }): Promise<AiTranscribeResult> {
     const startedAt = Date.now();
     const audioAi = getAudioClient();
-    const cleanMime = params.mimeType.split(';')[0].trim().toLowerCase() || 'audio/webm';
+    const cleanMime = normalizeAudioMime(params.mimeType || 'audio/wav');
+    const reqOptions: Record<string, unknown> = {
+      maxRetries: 0,
+      timeout: 20_000,
+    };
+    if (params.signal) {
+      reqOptions.fetch_options = { signal: params.signal };
+    }
+
+    const runTranscription = async (
+      client: GoogleGenAI,
+      model: string,
+      withMinimalThinking: boolean
+    ): Promise<string> => {
+      const body: Record<string, unknown> = {
+        model,
+        input: [
+          {
+            type: 'audio',
+            data: params.base64Data,
+            mime_type: cleanMime,
+          },
+          {
+            type: 'text',
+            text: 'Transcribe this speech accurately into plain text. Output only the spoken transcript with no extra commentary.',
+          },
+        ],
+        store: false,
+      };
+      if (withMinimalThinking) {
+        body.generation_config = { thinking_level: 'minimal' };
+      }
+      const interaction = await client.interactions.create(body as any, reqOptions as any);
+      return String((interaction as any)?.output_text || '').trim();
+    };
 
     try {
-      const interaction = await audioAi.interactions.create(
-        {
-          model: this.transcribeModel,
-          input: [
-            {
-              type: 'audio',
-              data: params.base64Data,
-              mime_type: cleanMime,
-            },
-            {
-              type: 'text',
-              text: 'Transcribe this speech accurately into plain text. Output only the spoken transcript with no extra commentary.',
-            },
-          ],
-          store: false,
-        } as any,
-        params.signal ? ({ fetch_options: { signal: params.signal } } as any) : undefined
-      );
+      let text = '';
+      let usedModel = this.transcribeModel;
 
-      const text = String((interaction as any)?.output_text || '').trim();
+      try {
+        text = await runTranscription(audioAi, this.transcribeModel, false);
+      } catch (primaryErr) {
+        const classified = classifyProviderError(primaryErr, 'Voice transcription');
+        // Fail fast on auth/quota issues; fall back to flash-lite for model/codec issues
+        if (classified.statusCode === 401 || classified.statusCode === 403 || classified.statusCode === 429) {
+          throw classified;
+        }
+        const fallbackClient = getMainClient();
+        usedModel = DEFAULT_CHAT_MODEL;
+        text = await runTranscription(fallbackClient, DEFAULT_CHAT_MODEL, true);
+      }
+
+      if (!text) {
+        // Retry once with flash-lite multimodal audio if transcribe model returned empty text
+        try {
+          const fallbackClient = getMainClient();
+          const fallbackText = await runTranscription(fallbackClient, DEFAULT_CHAT_MODEL, true);
+          if (fallbackText) {
+            text = fallbackText;
+            usedModel = DEFAULT_CHAT_MODEL;
+          }
+        } catch {
+          // Preserve empty_transcript error below
+        }
+      }
+
       if (!text) {
         throw new AiProviderError(
           'No clear speech was detected in your recording. Please try speaking closer to the microphone.',
@@ -662,7 +735,7 @@ export class GeminiAiProvider implements AiProviderAdapter {
       return {
         text,
         provider: this.id,
-        model: this.transcribeModel,
+        model: usedModel,
         latencyMs: Date.now() - startedAt,
       };
     } catch (err) {

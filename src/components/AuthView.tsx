@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { Footer } from './Footer';
+import { PasswordInput } from './PasswordInput';
 import { OfflineIndicator, usePWAInstall } from '../hooks/usePWAInstall';
 import { isPlaceholderAddress } from '../utils/collectionAddressUtils';
 
@@ -1090,18 +1091,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           Forgot password?
                         </button>
                       </div>
-                      <div className="relative">
-                        <Lock className="w-4 h-4 text-[#2457D6] absolute left-3.5 top-3.5 pointer-events-none" />
-                        <input
-                          id="login-password"
-                          type="password"
-                          required
-                          value={loginPassword}
-                          onChange={(e) => setLoginPassword(e.target.value)}
-                          placeholder="Enter your password"
-                          className={ICON_INPUT_CLASS}
-                        />
-                      </div>
+                      <PasswordInput
+                        id="login-password"
+                        required
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        leftIcon={<Lock className="w-4 h-4 text-[#2457D6] absolute left-3.5 top-3.5 pointer-events-none z-10" />}
+                        className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm font-medium text-[#101C36] placeholder:text-slate-500 focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15 transition-all"
+                      />
                     </div>
 
                     <div className="pt-0.5">
@@ -1334,10 +1332,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           <label htmlFor="reg-password" className="block text-xs font-semibold text-[#101C36] mb-1">
                             Password *
                           </label>
-                          <input
+                          <PasswordInput
                             ref={passwordInputRef}
                             id="reg-password"
-                            type="password"
                             required
                             value={adminPassword}
                             onChange={(e) => {
@@ -1354,9 +1351,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           <label htmlFor="reg-password-confirm" className="block text-xs font-semibold text-[#101C36] mb-1">
                             Confirm Password *
                           </label>
-                          <input
+                          <PasswordInput
                             id="reg-password-confirm"
-                            type="password"
                             required
                             value={adminPasswordConfirm}
                             onChange={(e) => setAdminPasswordConfirm(e.target.value)}
@@ -1591,9 +1587,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       <label htmlFor="recover-password" className="block text-xs font-semibold text-[#101C36] mb-1.5">
                         New Verified Password *
                       </label>
-                      <input
+                      <PasswordInput
                         id="recover-password"
-                        type="password"
                         required
                         minLength={6}
                         value={recoverNewPassword}

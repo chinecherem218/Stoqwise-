@@ -49,7 +49,7 @@ const MainLayout: React.FC = () => {
       window.location.hash.toLowerCase().startsWith('#/admin') ||
       window.location.hostname.toLowerCase().startsWith('admin.'));
 
-  const { user, company, subscription, isLoading, logout } = useAuth();
+  const { user, company, subscription, isLoading, logout, savePreferredBranch } = useAuth();
   const { lastSyncedCodeUpdates, dismissSyncedCodeUpdates } = useSync();
 
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
@@ -58,6 +58,21 @@ const MainLayout: React.FC = () => {
   >('company');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (user?.preferredBranchId) {
+      setSelectedBranchId(user.preferredBranchId);
+    } else if (!user) {
+      setSelectedBranchId('all');
+    }
+  }, [user?.id, user?.preferredBranchId]);
+
+  const handleSelectBranch = (branchId: string) => {
+    setSelectedBranchId(branchId);
+    if (branchId && branchId !== 'all') {
+      void savePreferredBranch(branchId);
+    }
+  };
 
   // Modals state (persisted across mobile camera / process-recreation reloads)
   const [isRegisterModalOpen, setIsRegisterModalOpen] = useState<boolean>(() => {
@@ -284,7 +299,7 @@ const MainLayout: React.FC = () => {
       <Navbar
         onToggleMobileMenu={() => setIsMobileMenuOpen((prev) => !prev)}
         selectedBranchId={selectedBranchId}
-        onSelectBranch={setSelectedBranchId}
+        onSelectBranch={handleSelectBranch}
         isNotificationsActive={currentTab === 'notifications'}
         onOpenNotifications={() => {
           setCurrentTab('notifications');
@@ -356,8 +371,8 @@ const MainLayout: React.FC = () => {
                     {subscription.isSuspended
                       ? subscription.suspendedReason || 'Operations are temporarily paused by STOQWISE administration.'
                       : subscription.isReadOnlyExpired
-                      ? `Existing parcels remain preserved and can still be viewed and collected. Subscribe to STOQWISE Pro (from ₦${(subscription.renewalMonthlyPriceNgn ?? subscription.proPriceNgn ?? 5000).toLocaleString()}/month) for full access.`
-                      : `Keep unlimited parcels, World Search, and Excel exports uninterrupted with STOQWISE Pro (₦${(subscription.renewalMonthlyPriceNgn ?? subscription.proPriceNgn ?? 5000).toLocaleString()}/month).`}
+                      ? `Existing parcels remain preserved and can still be viewed and collected. Subscribe to STOQWISE PRO (₦${(subscription.proPriceNgn ?? 10000).toLocaleString()}/month) or STOQWISE BUSINESS (₦${(subscription.businessPriceNgn ?? 15000).toLocaleString()}/month) for full access.`
+                      : `Keep unlimited parcels, World Search, and Excel exports uninterrupted with STOQWISE PRO (₦${(subscription.proPriceNgn ?? 10000).toLocaleString()}/month) or STOQWISE BUSINESS (₦${(subscription.businessPriceNgn ?? 15000).toLocaleString()}/month).`}
                   </p>
                 </div>
                 <button

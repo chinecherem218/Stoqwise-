@@ -91,7 +91,7 @@ export const WorldSearchView: React.FC<WorldSearchViewProps> = ({ onNavigateToBi
               <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
                 {subscription?.isSuspended
                   ? 'Your company account is currently suspended. Review your Subscription & Billing status for details.'
-                  : `Your ${subscription?.trialDays ?? 14}-day free trial or STOQWISE Pro subscription has ended. World Search across the carrier network resumes once STOQWISE Pro (from ₦${(subscription?.renewalMonthlyPriceNgn ?? subscription?.proPriceNgn ?? 5000).toLocaleString()}/month) is active.`}
+                  : `Your ${subscription?.trialDays ?? 14}-day free trial or STOQWISE subscription has ended. World Search across the carrier network resumes once STOQWISE PRO (₦${(subscription?.proPriceNgn ?? 10000).toLocaleString()}/month) or STOQWISE BUSINESS (₦${(subscription?.businessPriceNgn ?? 15000).toLocaleString()}/month) is active.`}
               </p>
             </div>
           </div>

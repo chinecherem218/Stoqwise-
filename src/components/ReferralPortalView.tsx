@@ -30,8 +30,8 @@ export const ReferralPortalView: React.FC = () => {
   const [commissions, setCommissions] = useState<ReferralCommission[]>([]);
   const [referredCompanies, setReferredCompanies] = useState<ReferredCompanyRow[]>([]);
   const [commissionPercentage, setCommissionPercentage] = useState<number>(30);
-  const [monthlyPriceNgn, setMonthlyPriceNgn] = useState<number>(subscription?.proPriceNgn ?? 5000);
-  const [annualPriceNgn, setAnnualPriceNgn] = useState<number>(subscription?.annualPriceNgn ?? 50000);
+  const [monthlyPriceNgn, setMonthlyPriceNgn] = useState<number>(subscription?.proPriceNgn ?? 10000);
+  const [annualPriceNgn, setAnnualPriceNgn] = useState<number>(subscription?.annualPriceNgn ?? 100000);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 

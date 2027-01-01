@@ -41,15 +41,32 @@ const ALLOWED_DOCUMENT_MIMES = new Set([
 ]);
 const ALLOWED_AUDIO_MIMES = new Set([
   'audio/webm',
+  'video/webm',
   'audio/mp4',
+  'video/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
   'audio/mpeg',
   'audio/mp3',
+  'audio/x-mp3',
   'audio/wav',
   'audio/x-wav',
+  'audio/wave',
+  'audio/vnd.wave',
   'audio/ogg',
   'audio/flac',
   'audio/aac',
+  'audio/3gpp',
 ]);
+
+function normalizeIncomingAudioMime(raw: string): string {
+  const base = raw.split(';')[0].trim().toLowerCase();
+  if (base === 'video/webm') return 'audio/webm';
+  if (base === 'audio/x-m4a' || base === 'audio/m4a' || base === 'video/mp4') return 'audio/mp4';
+  if (base === 'audio/x-wav' || base === 'audio/wave' || base === 'audio/vnd.wave') return 'audio/wav';
+  if (base === 'audio/mp3' || base === 'audio/x-mp3') return 'audio/mpeg';
+  return base;
+}
 
 function generateId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(12).toString('hex')}`;
@@ -789,14 +806,18 @@ export function registerAiAssistantRoutes(
         });
       }
 
-      const rawMime = String(req.body?.mimeType || mimeFromUrl || 'audio/webm').split(';')[0].trim().toLowerCase();
-      if (!ALLOWED_AUDIO_MIMES.has(rawMime)) {
+      const rawDeclaredMime = String(req.body?.mimeType || mimeFromUrl || 'audio/wav')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      if (rawDeclaredMime && !ALLOWED_AUDIO_MIMES.has(rawDeclaredMime)) {
         return res.status(400).json({ error: 'Unsupported audio recording format.' });
       }
+      const normalizedMime = normalizeIncomingAudioMime(rawDeclaredMime || 'audio/wav');
 
       const result = await provider.transcribeAudio({
         base64Data: base64,
-        mimeType: rawMime,
+        mimeType: normalizedMime,
       });
 
       await logAiUsage({

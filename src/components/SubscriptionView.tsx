@@ -4,6 +4,8 @@ import {
   CompanySubscriptionInfo,
   PaymentReceivingDetails,
   SubscriptionPayment,
+  SubscriptionTier,
+  STOQWISE_PLAN_CONFIG,
   BillingCycle,
 } from '../types';
 import { compressImageFile } from '../utils/imageUtils';
@@ -33,6 +35,9 @@ export const SubscriptionView: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [selectedTier, setSelectedTier] = useState<SubscriptionTier>(
+    ctxSub?.subscriptionTier === 'business' ? 'business' : 'pro'
+  );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
 
   const [transferReference, setTransferReference] = useState('');
@@ -61,6 +66,9 @@ export const SubscriptionView: React.FC = () => {
         throw new Error(data.error || 'Failed to load subscription details.');
       }
       setSubscription(data.subscription || null);
+      if (data.subscription?.subscriptionTier === 'business') {
+        setSelectedTier('business');
+      }
       setPaymentDetails(data.paymentDetails || null);
       setPayments(data.payments || []);
     } catch (err: any) {
@@ -121,6 +129,7 @@ export const SubscriptionView: React.FC = () => {
           'x-company-id': user.companyId,
         },
         body: JSON.stringify({
+          planTier: selectedTier,
           billingCycle,
           transferReference: transferReference.trim(),
           evidenceImage,
@@ -134,7 +143,7 @@ export const SubscriptionView: React.FC = () => {
 
       setSubmitSuccess(
         data.message ||
-          'Payment evidence submitted and marked Pending Review. Your STOQWISE Pro subscription activates after manual verification.'
+          `Payment evidence submitted and marked Pending Review. Your ${STOQWISE_PLAN_CONFIG[selectedTier].label} subscription activates after manual verification.`
       );
       setTransferReference('');
       setNotes('');
@@ -149,19 +158,34 @@ export const SubscriptionView: React.FC = () => {
   };
 
   const activeSub = subscription || ctxSub;
+  const proMonthlyPriceNgn =
+    paymentDetails?.proPriceNgn ?? activeSub?.proPriceNgn ?? 10000;
+  const proAnnualPriceNgn =
+    paymentDetails?.annualPriceNgn ?? activeSub?.annualPriceNgn ?? 100000;
+  const bizMonthlyPriceNgn =
+    paymentDetails?.businessPriceNgn ?? activeSub?.businessPriceNgn ?? 15000;
+  const bizAnnualPriceNgn =
+    paymentDetails?.businessAnnualPriceNgn ?? activeSub?.businessAnnualPriceNgn ?? 150000;
+  const selectedPlanDef = STOQWISE_PLAN_CONFIG[selectedTier];
   const monthlyPriceNgn =
-    activeSub?.renewalMonthlyPriceNgn ?? paymentDetails?.proPriceNgn ?? activeSub?.proPriceNgn ?? 5000;
+    selectedTier === 'business'
+      ? bizMonthlyPriceNgn
+      : (activeSub?.lockedMonthlyPriceNgn ?? proMonthlyPriceNgn);
   const annualPriceNgn =
-    activeSub?.renewalAnnualPriceNgn ?? paymentDetails?.annualPriceNgn ?? activeSub?.annualPriceNgn ?? 50000;
+    selectedTier === 'business'
+      ? bizAnnualPriceNgn
+      : (activeSub?.lockedAnnualPriceNgn ?? proAnnualPriceNgn);
   const selectedPriceNgn = billingCycle === 'annual' ? annualPriceNgn : monthlyPriceNgn;
   const selectedDurationDays = billingCycle === 'annual' ? 365 : 30;
   const trialDays = activeSub?.trialDays ?? paymentDetails?.trialDays ?? 14;
+  const currentTierLabel =
+    activeSub?.subscriptionTier === 'business' ? 'STOQWISE BUSINESS' : 'STOQWISE PRO';
 
   const statusMeta = (() => {
     switch (activeSub?.effectiveStatus) {
       case 'active':
         return {
-          label: 'STOQWISE Pro Active',
+          label: `${currentTierLabel} Active`,
           dot: 'bg-emerald-500',
           tone: 'text-emerald-300',
           desc: activeSub.subscriptionEndsAt
@@ -169,8 +193,8 @@ export const SubscriptionView: React.FC = () => {
                 year: 'numeric',
                 month: 'short',
                 day: 'numeric',
-              })} (${activeSub.daysRemaining} day(s) remaining)`
-            : 'Full unrestricted access enabled',
+              })} (${activeSub.daysRemaining} day(s) remaining · up to ${activeSub.maxBranches} branches & ${activeSub.maxWorkers} workers)`
+            : `Full unrestricted access enabled (up to ${activeSub.maxBranches} branches & ${activeSub.maxWorkers} workers)`,
         };
       case 'trial':
         return {
@@ -201,7 +225,7 @@ export const SubscriptionView: React.FC = () => {
           label: 'Trial or Subscription Expired',
           dot: 'bg-amber-400',
           tone: 'text-amber-300',
-          desc: 'Read-only custody mode: existing parcels can be viewed and collected. Subscribe to STOQWISE Pro to resume full operations.',
+          desc: 'Read-only custody mode: existing parcels can be viewed and collected. Subscribe to STOQWISE PRO or STOQWISE BUSINESS to resume full operations.',
         };
     }
   })();
@@ -229,7 +253,7 @@ export const SubscriptionView: React.FC = () => {
 
         <div className="rounded-2xl bg-white/[0.07] border border-white/15 p-3.5 shrink-0 min-w-[270px] space-y-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 block">
-            Select Billing Cycle (2 Plans)
+            Select Billing Cycle ({selectedPlanDef.shortLabel})
           </span>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -270,6 +294,93 @@ export const SubscriptionView: React.FC = () => {
         </div>
       </div>
 
+      {/* Plan Comparison & Selection: STOQWISE PRO vs STOQWISE BUSINESS */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {(['pro', 'business'] as SubscriptionTier[]).map((tier) => {
+          const def = STOQWISE_PLAN_CONFIG[tier];
+          const isSelected = selectedTier === tier;
+          const isCurrent = activeSub?.effectiveStatus === 'active' && activeSub?.subscriptionTier === tier;
+          const tierMonthly = tier === 'business' ? bizMonthlyPriceNgn : (activeSub?.lockedMonthlyPriceNgn ?? proMonthlyPriceNgn);
+          const tierAnnual = tier === 'business' ? bizAnnualPriceNgn : (activeSub?.lockedAnnualPriceNgn ?? proAnnualPriceNgn);
+          return (
+            <button
+              key={tier}
+              type="button"
+              onClick={() => setSelectedTier(tier)}
+              className={`text-left rounded-3xl p-5 sm:p-6 border-2 transition-all cursor-pointer ${
+                isSelected
+                  ? 'bg-white border-[#2457D6] shadow-md shadow-[#2457D6]/10'
+                  : 'bg-white border-[#DCE6FA] hover:border-[#2457D6]/50'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#2457D6]">
+                    {tier === 'business' ? 'Higher Capacity' : 'Standard Plan'}
+                  </span>
+                  <h2 className="text-lg font-bold text-[#101C36] mt-0.5">{def.label}</h2>
+                </div>
+                <div className="flex flex-col items-end gap-1">
+                  {isCurrent && (
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      Current Plan
+                    </span>
+                  )}
+                  <span
+                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                      isSelected ? 'border-[#2457D6] bg-[#2457D6] text-white' : 'border-slate-300'
+                    }`}
+                  >
+                    {isSelected && <Check className="w-3 h-3" />}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="text-2xl font-bold text-[#101C36] tabular-nums">
+                  ₦{(billingCycle === 'annual' ? tierAnnual : tierMonthly).toLocaleString()}
+                </span>
+                <span className="text-xs font-semibold text-slate-500">
+                  / {billingCycle === 'annual' ? 'year (365 days)' : 'month (30 days)'}
+                </span>
+              </div>
+
+              <p className="text-xs text-slate-600 mt-1.5">{def.tagline}</p>
+
+              <div className="mt-4 pt-4 border-t border-[#EEF4FF] grid grid-cols-2 gap-2 text-xs font-bold text-[#101C36]">
+                <div className="rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] px-3 py-2">
+                  <span className="text-[10px] font-semibold text-slate-500 block uppercase">Max Branches</span>
+                  <span className="text-sm tabular-nums">{def.maxBranches} branches</span>
+                </div>
+                <div className="rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] px-3 py-2">
+                  <span className="text-[10px] font-semibold text-slate-500 block uppercase">Max Workers</span>
+                  <span className="text-sm tabular-nums">{def.maxWorkers} workers</span>
+                </div>
+              </div>
+
+              <ul className="mt-3 space-y-1 text-xs text-slate-600">
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>
+                    {tier === 'business'
+                      ? 'Includes ALL STOQWISE PRO features'
+                      : 'All core parcels, AI scanner, World Search & exports'}
+                  </span>
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>
+                    {tier === 'business'
+                      ? 'Double branch & staff capacity (4 branches, 6 workers)'
+                      : 'Up to 2 branches and 3 worker accounts'}
+                  </span>
+                </li>
+              </ul>
+            </button>
+          );
+        })}
+      </div>
+
       {error && (
         <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2.5">
           <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -288,7 +399,7 @@ export const SubscriptionView: React.FC = () => {
                 <span>Official STOQWISE Payment Account</span>
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Transfer <strong>₦{selectedPriceNgn.toLocaleString()}</strong> ({billingCycle === 'annual' ? 'Annual · 365 days' : 'Monthly · 30 days'}) to the account below, then upload your receipt for verification.
+                Transfer <strong>₦{selectedPriceNgn.toLocaleString()}</strong> for <strong>{selectedPlanDef.label}</strong> ({billingCycle === 'annual' ? 'Annual · 365 days' : 'Monthly · 30 days'}) to the account below, then upload your receipt for verification.
               </p>
             </div>
 
@@ -381,7 +492,7 @@ export const SubscriptionView: React.FC = () => {
             <div className="pt-2 border-t border-[#DCE6FA] space-y-2">
               <p className="text-xs font-bold text-[#101C36] flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-[#2457D6]" />
-                <span>Included in STOQWISE Pro &amp; {trialDays}-Day Free Trial</span>
+                <span>Included in {selectedPlanDef.label}</span>
               </p>
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-slate-600">
                 <li className="flex items-center gap-1.5">
@@ -422,7 +533,7 @@ export const SubscriptionView: React.FC = () => {
                 <span>Submit Payment Evidence for Approval</span>
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Payments enter <strong>Pending Review</strong> upon upload and never auto-activate. Once confirmed, your STOQWISE Pro ({billingCycle === 'annual' ? 'Annual' : 'Monthly'}) access activates for {selectedDurationDays} days.
+                Payments enter <strong>Pending Review</strong> upon upload and never auto-activate. Once confirmed, your <strong>{selectedPlanDef.label}</strong> ({billingCycle === 'annual' ? 'Annual' : 'Monthly'}) access activates for {selectedDurationDays} days with up to {selectedPlanDef.maxBranches} branches and {selectedPlanDef.maxWorkers} workers.
               </p>
             </div>
 

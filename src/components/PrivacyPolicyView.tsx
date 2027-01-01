@@ -7,7 +7,7 @@ interface LegalDocProps {
   onBack?: () => void;
 }
 
-const EFFECTIVE_DATE = 'December 24, 2026';
+const EFFECTIVE_DATE = 'December 26, 2026';
 
 export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
   useEffect(() => {
@@ -26,7 +26,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
     if (descEl) {
       descEl.setAttribute(
         'content',
-        'STOQWISE Privacy Policy aligned with the Nigeria Data Protection Act 2023 (NDPA 2023), explaining how we collect, process, store, and protect personal data.'
+        'STOQWISE Privacy Policy aligned with the Nigeria Data Protection Act 2023 (NDPA 2023), covering parcel data, STOQWISE AI waybill scanner, read-only STOQWISE AI Assistant, and directly hosted STOQWISE SMS Gateway.'
       );
     }
 
@@ -122,7 +122,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                   <strong>STOQWISE as Data Controller:</strong> For transport company registration details, staff user accounts, subscription payment proofs, referral partner payout records, policy acceptance logs, and platform security/audit records.
                 </li>
                 <li>
-                  <strong>STOQWISE as Data Processor:</strong> For sender, receiver, driver, and customer parcel records uploaded or entered by transport companies (including records scanned via the optional AI waybill scanner). In these cases, the relevant transport company is the <strong>Data Controller</strong> responsible for determining why the data is collected and ensuring a lawful basis under the NDPA 2023.
+                  <strong>STOQWISE as Data Processor:</strong> For sender, receiver, driver, and customer parcel records uploaded or entered by transport companies (including records scanned via the optional AI waybill scanner or queried read-only through the STOQWISE AI Assistant). In these cases, the relevant transport company is the <strong>Data Controller</strong> responsible for determining why the data is collected and ensuring a lawful basis under the NDPA 2023.
                 </li>
               </ul>
             </section>
@@ -143,7 +143,10 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                   <strong>Waybill Scanner Images:</strong> When a storekeeper captures or selects a paper waybill photo using the optional <strong>Scan Waybill</strong> button (camera or gallery), the image is resized/optimized in the browser when needed for fast upload and sent transiently to our server for single-pass direct AI text extraction. Waybill scan images are <strong>not</strong> stored in a permanent waybill-scan archive table; only an operational audit log entry (recording user, timestamp, extraction mode, and field count) is retained. Separate parcel or damage photos uploaded on the form <em>are</em> saved as part of the consignment record.
                 </li>
                 <li>
-                  <strong>Automated SMS Gateway Data:</strong> If a company enables SMS automation, we store the gateway configuration credentials (encrypted at rest using AES-256-GCM) and SMS delivery logs containing recipient name, recipient phone number, waybill code, message body, event type, and delivery status timestamps.
+                  <strong>AI Assistant Conversations, Attachments &amp; Usage Logs:</strong> When you use the integrated STOQWISE AI Assistant, we store your conversation threads (title, provider, model, message count, and preview), message text (user prompts and assistant replies), attachment metadata (such as file name, type, and size), web search source citations, and usage logs (provider, model, feature such as chat, transcribe, or text-to-speech, character/token counts, and timestamps) in our managed PostgreSQL database so you can view, continue, or delete your chats. Raw images, documents, and voice audio clips uploaded to the assistant are sent transiently for processing and are <strong>not</strong> saved in a permanent media archive table.
+                </li>
+                <li>
+                  <strong>Automated SMS Gateway Data:</strong> If a company enables SMS automation using the directly hosted <strong>STOQWISE SMS Gateway</strong> and its compatible relay API (<span className="font-mono text-xs">api.sms-gate.app</span>), we store the gateway configuration credentials (encrypted at rest using AES-256-GCM) and SMS delivery logs containing recipient name, recipient phone number, waybill code, message body, event type, and delivery status timestamps.
                 </li>
                 <li>
                   <strong>Billing &amp; Referral Data:</strong> Subscription plan selections, transfer references, uploaded bank-transfer payment proof images, approval timestamps, and (for optional referral partners) bank name, account name, and account number. Referral bank payout details are visible only to the referral partner and STOQWISE platform administration.
@@ -162,7 +165,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                   <strong>Performance of a Contract:</strong> To create and maintain company/staff accounts, generate waybill codes, track parcels across branches, issue PDF receipts, verify subscriptions, and pay referral commissions.
                 </li>
                 <li>
-                  <strong>Consent:</strong> Where you opt in to optional features such as uploading a waybill photo for AI scanning, enabling referral payouts, or receiving non-essential communications.
+                  <strong>Consent:</strong> Where you opt in to optional features such as uploading a waybill photo for AI scanning, using the AI Assistant (including voice transcription, text-to-speech, image/document analysis, or web search), enabling referral payouts, or receiving non-essential communications.
                 </li>
                 <li>
                   <strong>Legal Obligation:</strong> To maintain policy acceptance audit records, comply with lawful requests from Nigerian authorities, and fulfill NDPA 2023 accountability duties.
@@ -177,7 +180,10 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">4. Automated Processing &amp; AI Transparency</h2>
               <p>
-                Our optional waybill scanner uses Google Gemini vision AI directly solely to pre-fill parcel intake fields faster. We send stateless extraction requests with server-side storage disabled (<span className="font-mono text-xs">store: false</span>) where supported by the Gemini API. However, the waybill image is transmitted to Google&apos;s API servers for inference. STOQWISE does not make automated decisions with legal or similarly significant effects without human involvement—a storekeeper must review and manually submit every parcel registration.
+                Our optional waybill scanner and integrated <strong>STOQWISE AI Assistant</strong> run on <strong>STOQWISE AI</strong> (with a Fast mode for everyday answers and an optional Deep mode for complex reasoning, plus voice transcription and speech features). We send stateless requests with server-side storage disabled where supported. Prompts, uploaded waybill/assistant images, documents, voice clips, optional web search queries (only when Web Search is enabled), and authorized read-only query results returned during a turn are transmitted securely to our cloud AI processing infrastructure for inference.
+              </p>
+              <p>
+                When answering STOQWISE-specific questions, the AI Assistant uses strictly <strong>read-only</strong> database tools scoped to your authenticated company, assigned branch restrictions, and role permissions (financial totals are withheld unless reporting permission is granted). The assistant cannot create, update, mark collected, or delete business records, and STOQWISE does not make automated decisions with legal or similarly significant effects without human involvement.
               </p>
             </section>
 
@@ -188,16 +194,20 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
               </p>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>
-                  <strong>Managed PostgreSQL Hosting:</strong> Stores company, staff, consignment, SMS log, billing, referral, and audit records.
+                  <strong>Managed PostgreSQL Hosting:</strong> Stores company, staff, consignment, AI conversation/message/usage, SMS log, billing, referral, and audit records.
                 </li>
                 <li>
                   <strong>Firebase Authentication (Google LLC):</strong> Handles email verification links, password recovery emails, and identity token verification.
                 </li>
                 <li>
-                  <strong>Google Gemini API (Google LLC):</strong> Processes uploaded waybill images transiently when a storekeeper actively uses the optional <strong>Scan Waybill</strong> tool.
+                  <strong>STOQWISE AI Cloud Processing:</strong> Processes waybill scanner images transiently and powers the optional <strong>STOQWISE AI</strong> Assistant (chat, Fast/Deep modes, image/document analysis, voice transcription, text-to-speech, and optional web search).
                 </li>
                 <li>
-                  <strong>Android SMS Gateway &amp; Telecom Carriers:</strong> When a company configures an external Android SMS gateway (such as <span className="font-mono text-xs">api.sms-gate.app</span>), recipient phone numbers and message text are relayed through that gateway to the company&apos;s own Android phone and Nigerian mobile network operator.
+                  <strong>STOQWISE SMS Gateway &amp; Telecom Carriers:</strong> STOQWISE directly hosts the verified <strong>STOQWISE SMS Gateway</strong> APK (with applicable{' '}
+                  <a href="/api/sms-gateway/license" target="_blank" rel="noopener noreferrer" className="text-[#2457D6] font-semibold hover:underline">
+                    open-source license notice
+                  </a>
+                  ) so users download it directly from STOQWISE without being redirected to external code repositories. Only platform administrators can trigger server-side checks to verify and refresh the hosted APK. When a company enables SMS automation, recipient phone numbers and message text are relayed through the compatible gateway API (such as <span className="font-mono text-xs">api.sms-gate.app</span>) to the company&apos;s own Android phone and Nigerian mobile network operator.
                 </li>
               </ul>
               <p>
@@ -232,8 +242,10 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
                 <li>Platform administrator session tokens are stored as SHA-256 hashes on the server.</li>
                 <li>Saved SMS gateway credentials/secrets are encrypted at rest in the database using <strong>AES-256-GCM</strong>.</li>
                 <li>Database queries use parameterized queries via Drizzle ORM to guard against SQL injection.</li>
-                <li>Role-based permissions and company-scoped access checks isolate each transport company&apos;s operational records (aside from exact 6-character code lookups in World Search).</li>
-                <li>API keys and integration tokens (such as AI scanning credentials) are kept strictly on the server and never sent to browsers.</li>
+                <li>Role-based permissions and company-scoped access checks isolate each transport company&apos;s operational records (aside from exact 6-character code lookups in World Search) and restrict every AI Assistant database tool query to strictly read-only, authorized records.</li>
+                <li>AI Assistant routes require verified authentication (supporting Firebase ID token verification and authenticated sessions), apply per-minute anti-abuse rate limits, and render AI markdown safely without raw HTML injection.</li>
+                <li>The hosted STOQWISE SMS Gateway APK is verified using SHA-256 checksums and APK/ZIP structure validation, and served directly as an attachment with <span className="font-mono text-xs">X-Content-Type-Options: nosniff</span> and <span className="font-mono text-xs">Cache-Control: no-store</span>.</li>
+                <li>API keys and integration tokens (such as AI scanning and AI Assistant credentials) are kept strictly on the server and never sent to browsers.</li>
               </ul>
               <p className="text-xs text-[#5C6F91] bg-slate-50 border border-slate-200 rounded-xl p-3">
                 <strong>Transparency Note:</strong> No online system is completely immune to risk. STOQWISE does not currently claim ISO 27001 or SOC 2 certification, and general consignment text fields (such as parcel descriptions and customer names) are stored in standard managed database tables rather than client-side end-to-end encrypted storage.
@@ -243,7 +255,7 @@ export const PrivacyPolicyView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">8. Data Retention &amp; Deletion</h2>
               <p>
-                We retain account, parcel, SMS log, billing, and audit records for as long as the transport company&apos;s account remains active (including during expired subscription custody mode so existing parcels can still be verified and collected) or as needed to resolve disputes and meet legal obligations. STOQWISE does not currently run an automated background erasure schedule for expired accounts; instead, account owners or authorized data subjects may request deletion manually by emailing{' '}
+                We retain account, parcel, AI Assistant conversation/usage, SMS log, billing, and audit records for as long as the transport company&apos;s account remains active (including during expired subscription custody mode so existing parcels can still be verified and collected) or as needed to resolve disputes and meet legal obligations. Users may delete individual AI Assistant conversation threads directly inside the app at any time. STOQWISE does not currently run an automated background erasure schedule for expired accounts; instead, account owners or authorized data subjects may request deletion manually by emailing{' '}
                 <a href="mailto:stoqwise@gmail.com" className="text-[#2457D6] font-semibold hover:underline">
                   stoqwise@gmail.com
                 </a>

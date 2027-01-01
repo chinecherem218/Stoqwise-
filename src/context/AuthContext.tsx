@@ -12,6 +12,7 @@ interface AuthContextType {
   logout: () => void;
   updateCompany: (company: Company) => void;
   updateUser: (user: User) => void;
+  savePreferredBranch: (branchId: string) => Promise<{ success: boolean; error?: string }>;
   refreshSubscription: () => Promise<void>;
 }
 
@@ -40,27 +41,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const fetchSubscription = useCallback(async (u: User) => {
     try {
-      const res = await fetch('/api/subscription/status', {
-        headers: {
-          'x-user-id': u.id,
-          'x-company-id': u.companyId,
-        },
-      });
-      if (res.status === 401) {
+      const headers = {
+        'x-user-id': u.id,
+        'x-company-id': u.companyId,
+      };
+      const [subRes, meRes] = await Promise.all([
+        fetch('/api/subscription/status', { headers }),
+        fetch('/api/auth/me', { headers }),
+      ]);
+      if (subRes.status === 401 || meRes.status === 401) {
         logout();
         return;
       }
-      if (res.ok) {
-        const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return;
-        const data = await res.json();
-        if (data.subscription) {
-          setSubscription(data.subscription);
-          localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(data.subscription));
+      if (subRes.ok) {
+        const ct = subRes.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const data = await subRes.json();
+          if (data.subscription) {
+            setSubscription(data.subscription);
+            localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, JSON.stringify(data.subscription));
+          }
+        }
+      }
+      if (meRes.ok) {
+        const ct = meRes.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const meData = await meRes.json();
+          if (meData.user) {
+            setUser(meData.user);
+            localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(meData.user));
+          }
+          if (meData.company) {
+            setCompany(meData.company);
+            localStorage.setItem(COMPANY_STORAGE_KEY, JSON.stringify(meData.company));
+          }
         }
       }
     } catch (e) {
-      console.error('Error refreshing subscription status:', e);
+      console.error('Error refreshing session status:', e);
     }
   }, [logout]);
 
@@ -229,6 +247,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(updated));
   };
 
+  const savePreferredBranch = useCallback(
+    async (branchId: string): Promise<{ success: boolean; error?: string }> => {
+      if (!user || !branchId) return { success: false, error: 'Missing active session or branch.' };
+      try {
+        const res = await fetch('/api/auth/preferred-branch', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-id': user.id,
+            'x-company-id': user.companyId,
+          },
+          body: JSON.stringify({ branchId }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          return { success: false, error: data.error || 'Could not save preferred branch.' };
+        }
+        const nextUser: User = data.user
+          ? data.user
+          : { ...user, preferredBranchId: data.preferredBranchId || branchId };
+        setUser(nextUser);
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
+        return { success: true };
+      } catch {
+        return { success: false, error: 'Network error while saving preferred branch.' };
+      }
+    },
+    [user]
+  );
+
   return (
     <AuthContext.Provider
       value={{
@@ -242,6 +290,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logout,
         updateCompany,
         updateUser,
+        savePreferredBranch,
         refreshSubscription,
       }}
     >

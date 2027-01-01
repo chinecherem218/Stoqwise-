@@ -11,8 +11,11 @@ import {
   TrialApplyScope,
   BillingCycle,
   SubscriptionStatus,
+  SubscriptionTier,
+  STOQWISE_PLAN_CONFIG,
 } from '../types';
 import { ModalPortal } from './ModalPortal';
+import { PasswordInput } from './PasswordInput';
 import { AdminAnalyticsPanel, AdminAnalyticsPayload } from './AdminAnalyticsPanel';
 import { AdminSmsMonitorView } from './AdminSmsMonitorView';
 import { renderFormattedRichText } from '../utils/formatRichText';
@@ -116,6 +119,8 @@ interface AdminOverviewData {
   settings: {
     proPriceNgn: number;
     annualPriceNgn: number;
+    businessPriceNgn?: number;
+    businessAnnualPriceNgn?: number;
     trialDays: number;
     commissionPercentage: number;
     paymentBankName: string;
@@ -275,9 +280,11 @@ export const AdminDashboardView: React.FC = () => {
   );
   const [analyticsTo, setAnalyticsTo] = useState<string>(new Date().toISOString().slice(0, 10));
 
-  // Pricing state (ONLY TWO PLANS: Monthly & Annual; ONLY TWO MODES: new_only & next_renewal)
-  const [monthlyPriceInput, setMonthlyPriceInput] = useState('5000');
-  const [annualPriceInput, setAnnualPriceInput] = useState('50000');
+  // Pricing state (PRO & BUSINESS plans; Monthly & Annual; ONLY TWO MODES: new_only & next_renewal)
+  const [monthlyPriceInput, setMonthlyPriceInput] = useState('10000');
+  const [annualPriceInput, setAnnualPriceInput] = useState('100000');
+  const [businessPriceInput, setBusinessPriceInput] = useState('15000');
+  const [businessAnnualPriceInput, setBusinessAnnualPriceInput] = useState('150000');
   const [pricingApplyMode, setPricingApplyMode] = useState<PricingApplyMode>('new_only');
   const [pricingNotes, setPricingNotes] = useState('');
   const [pricingHistory, setPricingHistory] = useState<PricingHistoryRecord[]>([]);
@@ -321,6 +328,7 @@ export const AdminDashboardView: React.FC = () => {
     currentStatus: SubscriptionStatus;
   } | null>(null);
   const [subOverrideStatus, setSubOverrideStatus] = useState<SubscriptionStatus>('active');
+  const [subOverrideTier, setSubOverrideTier] = useState<SubscriptionTier>('pro');
   const [subOverridePlan, setSubOverridePlan] = useState<BillingCycle>('monthly');
   const [subOverrideMode, setSubOverrideMode] = useState<'days' | 'date'>('days');
   const [subOverrideDays, setSubOverrideDays] = useState('30');
@@ -331,8 +339,9 @@ export const AdminDashboardView: React.FC = () => {
   // Record Manual Payment modal
   const [manualPayOpen, setManualPayOpen] = useState(false);
   const [manualPayCompanyId, setManualPayCompanyId] = useState('');
+  const [manualPayTier, setManualPayTier] = useState<SubscriptionTier>('pro');
   const [manualPayCycle, setManualPayCycle] = useState<BillingCycle>('monthly');
-  const [manualPayAmount, setManualPayAmount] = useState('5000');
+  const [manualPayAmount, setManualPayAmount] = useState('10000');
   const [manualPayRef, setManualPayRef] = useState('');
   const [manualPayDate, setManualPayDate] = useState(new Date().toISOString().slice(0, 10));
   const [manualPayNotes, setManualPayNotes] = useState('');
@@ -433,8 +442,10 @@ export const AdminDashboardView: React.FC = () => {
       setAccountName(data.overview.settings.paymentAccountName || '');
       setAccountNumber(data.overview.settings.paymentAccountNumber || '');
       setCommissionPct(String(data.overview.settings.commissionPercentage ?? 30));
-      setMonthlyPriceInput(String(data.overview.settings.proPriceNgn ?? 5000));
-      setAnnualPriceInput(String(data.overview.settings.annualPriceNgn ?? 50000));
+      setMonthlyPriceInput(String(data.overview.settings.proPriceNgn ?? 10000));
+      setAnnualPriceInput(String(data.overview.settings.annualPriceNgn ?? 100000));
+      setBusinessPriceInput(String(data.overview.settings.businessPriceNgn ?? 15000));
+      setBusinessAnnualPriceInput(String(data.overview.settings.businessAnnualPriceNgn ?? 150000));
       setTrialDaysInput(String(data.overview.settings.trialDays ?? 14));
     }
   }, [adminToken, adminFetch]);
@@ -464,8 +475,10 @@ export const AdminDashboardView: React.FC = () => {
   const loadPricing = useCallback(async () => {
     if (!adminToken) return;
     const data = await adminFetch('/api/admin/pricing');
-    setMonthlyPriceInput(String(data.monthlyPriceNgn ?? 5000));
-    setAnnualPriceInput(String(data.annualPriceNgn ?? 50000));
+    setMonthlyPriceInput(String(data.monthlyPriceNgn ?? 10000));
+    setAnnualPriceInput(String(data.annualPriceNgn ?? 100000));
+    setBusinessPriceInput(String(data.businessPriceNgn ?? 15000));
+    setBusinessAnnualPriceInput(String(data.businessAnnualPriceNgn ?? 150000));
     setTrialDaysInput(String(data.trialDays ?? 14));
     setPricingHistory(data.history || []);
   }, [adminToken, adminFetch]);
@@ -674,6 +687,8 @@ export const AdminDashboardView: React.FC = () => {
         body: JSON.stringify({
           monthlyPriceNgn: Number(monthlyPriceInput),
           annualPriceNgn: Number(annualPriceInput),
+          businessPriceNgn: Number(businessPriceInput),
+          businessAnnualPriceNgn: Number(businessAnnualPriceInput),
           applyMode: pricingApplyMode,
           confirmed: true,
           notes: pricingNotes.trim() || undefined,
@@ -683,7 +698,7 @@ export const AdminDashboardView: React.FC = () => {
       setPricingNotes('');
       setActionMsg({
         type: 'success',
-        text: `Updated STOQWISE Pro pricing: Monthly ₦${Number(data.monthlyPriceNgn).toLocaleString()}, Annual ₦${Number(data.annualPriceNgn).toLocaleString()} (${pricingApplyMode === 'new_only' ? 'New subscriptions only' : 'Applied to next renewal'}).`,
+        text: `Updated pricing: PRO ₦${Number(data.monthlyPriceNgn).toLocaleString()}/mo (₦${Number(data.annualPriceNgn).toLocaleString()}/yr) · BUSINESS ₦${Number(data.businessPriceNgn ?? businessPriceInput).toLocaleString()}/mo (₦${Number(data.businessAnnualPriceNgn ?? businessAnnualPriceInput).toLocaleString()}/yr).`,
       });
       await Promise.all([loadOverview(), loadPricing()]);
     } catch (err: any) {
@@ -830,6 +845,7 @@ export const AdminDashboardView: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           subscriptionStatus: subOverrideStatus,
+          subscriptionTier: subOverrideStatus === 'active' ? subOverrideTier : undefined,
           subscriptionPlanType: subOverrideStatus === 'active' ? subOverridePlan : undefined,
           extendDays:
             subOverrideStatus === 'active' || subOverrideStatus === 'trial'
@@ -863,10 +879,16 @@ export const AdminDashboardView: React.FC = () => {
   const openManualPaymentModal = (presetCompanyId?: string) => {
     const cid = presetCompanyId || companies[0]?.id || '';
     setManualPayCompanyId(cid);
-    setManualPayCycle('monthly');
     const comp = companies.find((c) => c.id === cid);
+    const tier: SubscriptionTier = comp?.subscription?.subscriptionTier === 'business' ? 'business' : 'pro';
+    setManualPayTier(tier);
+    setManualPayCycle('monthly');
     setManualPayAmount(
-      String(comp?.subscription?.renewalMonthlyPriceNgn ?? overview?.settings.proPriceNgn ?? 5000)
+      String(
+        tier === 'business'
+          ? overview?.settings.businessPriceNgn ?? STOQWISE_PLAN_CONFIG.business.defaultMonthlyPriceNgn
+          : comp?.subscription?.renewalMonthlyPriceNgn ?? overview?.settings.proPriceNgn ?? STOQWISE_PLAN_CONFIG.pro.defaultMonthlyPriceNgn
+      )
     );
     setManualPayRef('');
     setManualPayDate(new Date().toISOString().slice(0, 10));
@@ -874,14 +896,23 @@ export const AdminDashboardView: React.FC = () => {
     setManualPayOpen(true);
   };
 
-  const handleManualPayCycleOrCompanyChange = (nextCid: string, nextCycle: BillingCycle) => {
+  const handleManualPaySelectionChange = (
+    nextCid: string,
+    nextTier: SubscriptionTier,
+    nextCycle: BillingCycle
+  ) => {
     setManualPayCompanyId(nextCid);
+    setManualPayTier(nextTier);
     setManualPayCycle(nextCycle);
     const comp = companies.find((c) => c.id === nextCid);
     const defaultAmt =
-      nextCycle === 'annual'
-        ? comp?.subscription?.renewalAnnualPriceNgn ?? overview?.settings.annualPriceNgn ?? 50000
-        : comp?.subscription?.renewalMonthlyPriceNgn ?? overview?.settings.proPriceNgn ?? 5000;
+      nextTier === 'business'
+        ? nextCycle === 'annual'
+          ? overview?.settings.businessAnnualPriceNgn ?? STOQWISE_PLAN_CONFIG.business.defaultAnnualPriceNgn
+          : overview?.settings.businessPriceNgn ?? STOQWISE_PLAN_CONFIG.business.defaultMonthlyPriceNgn
+        : nextCycle === 'annual'
+        ? comp?.subscription?.renewalAnnualPriceNgn ?? overview?.settings.annualPriceNgn ?? STOQWISE_PLAN_CONFIG.pro.defaultAnnualPriceNgn
+        : comp?.subscription?.renewalMonthlyPriceNgn ?? overview?.settings.proPriceNgn ?? STOQWISE_PLAN_CONFIG.pro.defaultMonthlyPriceNgn;
     setManualPayAmount(String(defaultAmt));
   };
 
@@ -895,6 +926,7 @@ export const AdminDashboardView: React.FC = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          planTier: manualPayTier,
           billingCycle: manualPayCycle,
           amountNgn: Number(manualPayAmount),
           paymentReference: manualPayRef.trim() || undefined,
@@ -905,7 +937,7 @@ export const AdminDashboardView: React.FC = () => {
       setManualPayOpen(false);
       setActionMsg({
         type: 'success',
-        text: `Recorded ₦${Number(res.payment?.amountNgn || manualPayAmount).toLocaleString()} ${manualPayCycle} payment for ${res.payment?.companyName}.`,
+        text: `Recorded ₦${Number(res.payment?.amountNgn || manualPayAmount).toLocaleString()} ${manualPayTier === 'business' ? 'STOQWISE BUSINESS' : 'STOQWISE PRO'} ${manualPayCycle} payment for ${res.payment?.companyName}.`,
       });
       await Promise.all([loadOverview(), loadSubscriptionsData(), loadCompanies()]);
       if (inspectDetail?.company.id === manualPayCompanyId) {
@@ -1217,8 +1249,7 @@ export const AdminDashboardView: React.FC = () => {
                     <label className="block text-xs font-semibold text-[#101C36] mb-1">
                       Server Setup Token *
                     </label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       required
                       value={setupTokenInput}
                       onChange={(e) => setSetupTokenInput(e.target.value)}
@@ -1245,8 +1276,7 @@ export const AdminDashboardView: React.FC = () => {
                   <label className="block text-xs font-semibold text-[#101C36] mb-1">
                     Create Owner Password * (Min 8 characters)
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     required
                     minLength={8}
                     value={setupPassword}
@@ -1260,8 +1290,7 @@ export const AdminDashboardView: React.FC = () => {
                   <label className="block text-xs font-semibold text-[#101C36] mb-1">
                     Confirm Owner Password *
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     required
                     minLength={8}
                     value={setupConfirmPassword}
@@ -1285,17 +1314,15 @@ export const AdminDashboardView: React.FC = () => {
                   <label className="block text-xs font-semibold text-[#101C36] mb-1.5">
                     Platform Owner Password *
                   </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-[#2457D6] absolute left-3.5 top-3.5 pointer-events-none" />
-                    <input
-                      type="password"
-                      required
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Enter your owner password"
-                      className="w-full pl-10 pr-3.5 py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
-                    />
-                  </div>
+                  <PasswordInput
+                    required
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Enter your owner password"
+                    leftIcon={<Lock className="w-4 h-4 text-[#2457D6]" />}
+                    className="w-full py-2.5 min-h-[44px] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl text-sm text-[#101C36] focus:bg-white focus:border-[#2457D6] focus:outline-none focus:ring-3 focus:ring-[#2457D6]/15"
+                  />
                 </div>
 
                 <button
@@ -1670,41 +1697,82 @@ export const AdminDashboardView: React.FC = () => {
               <div className="lg:col-span-6 bg-white rounded-3xl border border-[#DCE6FA] p-6 space-y-5 shadow-xs">
                 <div>
                   <h2 className="text-base font-bold text-[#101C36]">
-                    STOQWISE Pro Subscription Pricing (2 Plans Only)
+                    STOQWISE Subscription Pricing (PRO &amp; BUSINESS)
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">
-                    Configure the official Monthly (30-day) and Annual (365-day) prices shown across STOQWISE.
+                    Configure official Monthly (30-day) and Annual (365-day) prices for STOQWISE PRO (2 branches, 3 workers) and STOQWISE BUSINESS (4 branches, 6 workers).
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#101C36] mb-1">
-                      Monthly Plan Price (NGN) *
-                    </label>
-                    <input
-                      type="number"
-                      min={100}
-                      step={50}
-                      value={monthlyPriceInput}
-                      onChange={(e) => setMonthlyPriceInput(e.target.value)}
-                      className={`${INPUT_CLASS} font-bold tabular-nums`}
-                    />
-                    <span className="text-[11px] text-slate-500 block mt-1">30-day billing cycle</span>
+                <div className="space-y-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#2457D6]">
+                    STOQWISE PRO (Max 2 Branches · 3 Workers)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#101C36] mb-1">
+                        PRO Monthly Price (NGN) *
+                      </label>
+                      <input
+                        type="number"
+                        min={100}
+                        step={50}
+                        value={monthlyPriceInput}
+                        onChange={(e) => setMonthlyPriceInput(e.target.value)}
+                        className={`${INPUT_CLASS} font-bold tabular-nums`}
+                      />
+                      <span className="text-[11px] text-slate-500 block mt-1">30-day billing cycle</span>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#101C36] mb-1">
+                        PRO Annual Price (NGN) *
+                      </label>
+                      <input
+                        type="number"
+                        min={100}
+                        step={100}
+                        value={annualPriceInput}
+                        onChange={(e) => setAnnualPriceInput(e.target.value)}
+                        className={`${INPUT_CLASS} font-bold tabular-nums`}
+                      />
+                      <span className="text-[11px] text-slate-500 block mt-1">365-day billing cycle</span>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#101C36] mb-1">
-                      Annual Plan Price (NGN) *
-                    </label>
-                    <input
-                      type="number"
-                      min={100}
-                      step={100}
-                      value={annualPriceInput}
-                      onChange={(e) => setAnnualPriceInput(e.target.value)}
-                      className={`${INPUT_CLASS} font-bold tabular-nums`}
-                    />
-                    <span className="text-[11px] text-slate-500 block mt-1">365-day billing cycle</span>
+                </div>
+
+                <div className="space-y-3 pt-2 border-t border-[#DCE6FA]">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    STOQWISE BUSINESS (Max 4 Branches · 6 Workers)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#101C36] mb-1">
+                        BUSINESS Monthly Price (NGN) *
+                      </label>
+                      <input
+                        type="number"
+                        min={100}
+                        step={50}
+                        value={businessPriceInput}
+                        onChange={(e) => setBusinessPriceInput(e.target.value)}
+                        className={`${INPUT_CLASS} font-bold tabular-nums`}
+                      />
+                      <span className="text-[11px] text-slate-500 block mt-1">30-day billing cycle</span>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#101C36] mb-1">
+                        BUSINESS Annual Price (NGN) *
+                      </label>
+                      <input
+                        type="number"
+                        min={100}
+                        step={100}
+                        value={businessAnnualPriceInput}
+                        onChange={(e) => setBusinessAnnualPriceInput(e.target.value)}
+                        className={`${INPUT_CLASS} font-bold tabular-nums`}
+                      />
+                      <span className="text-[11px] text-slate-500 block mt-1">365-day billing cycle</span>
+                    </div>
                   </div>
                 </div>
 
@@ -2093,7 +2161,7 @@ export const AdminDashboardView: React.FC = () => {
                                 ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                                 : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
                             }`}
-                            title="Toggle Gemini AI Waybill Scanner for this company"
+                            title="Toggle STOQWISE AI Waybill Scanner for this company"
                           >
                             <Sparkles className="w-3 h-3" />
                             <span>{aiToggleBusyId === c.id ? 'Saving...' : aiEnabled ? 'Enabled' : 'Disabled'}</span>
@@ -2307,6 +2375,9 @@ export const AdminDashboardView: React.FC = () => {
                                   });
                                   setSubOverrideStatus(
                                     sc.subscriptionStatus === 'suspended' ? 'active' : sc.subscriptionStatus
+                                  );
+                                  setSubOverrideTier(
+                                    sc.subscription?.subscriptionTier === 'business' ? 'business' : 'pro'
                                   );
                                   setSubOverridePlan('monthly');
                                   setSubOverrideMode('days');
@@ -3065,16 +3136,14 @@ export const AdminDashboardView: React.FC = () => {
                 </p>
               </div>
               <form onSubmit={handleChangeOwnerPassword} className="space-y-3">
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   value={currPass}
                   onChange={(e) => setCurrPass(e.target.value)}
                   placeholder="Current owner password"
                   className={INPUT_CLASS}
                 />
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   minLength={8}
                   value={newPass}
@@ -3082,8 +3151,7 @@ export const AdminDashboardView: React.FC = () => {
                   placeholder="New owner password (min 8 chars)"
                   className={INPUT_CLASS}
                 />
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   minLength={8}
                   value={confirmNewPass}
@@ -3173,12 +3241,14 @@ export const AdminDashboardView: React.FC = () => {
               <h3 className="text-base font-bold text-[#101C36]">Confirm Subscription Pricing Update</h3>
               <div className="p-4 rounded-2xl bg-[#EEF4FF] border border-[#C5D6F5] text-xs space-y-1.5 tabular-nums">
                 <p>
-                  <span className="text-slate-600">New Monthly Price:</span>{' '}
-                  <strong className="text-[#2457D6]">₦{Number(monthlyPriceInput || 0).toLocaleString()}</strong>
+                  <span className="text-slate-600">PRO Monthly / Annual:</span>{' '}
+                  <strong className="text-[#2457D6]">₦{Number(monthlyPriceInput || 0).toLocaleString()}</strong> /{' '}
+                  <strong className="text-emerald-700">₦{Number(annualPriceInput || 0).toLocaleString()}</strong>
                 </p>
                 <p>
-                  <span className="text-slate-600">New Annual Price:</span>{' '}
-                  <strong className="text-emerald-700">₦{Number(annualPriceInput || 0).toLocaleString()}</strong>
+                  <span className="text-slate-600">BUSINESS Monthly / Annual:</span>{' '}
+                  <strong className="text-[#2457D6]">₦{Number(businessPriceInput || 0).toLocaleString()}</strong> /{' '}
+                  <strong className="text-emerald-700">₦{Number(businessAnnualPriceInput || 0).toLocaleString()}</strong>
                 </p>
                 <p>
                   <span className="text-slate-600">Policy:</span>{' '}
@@ -3373,6 +3443,9 @@ export const AdminDashboardView: React.FC = () => {
                             ? 'active'
                             : inspectDetail.subscription.effectiveStatus
                         );
+                        setSubOverrideTier(
+                          inspectDetail.subscription.subscriptionTier === 'business' ? 'business' : 'pro'
+                        );
                         setSubOverridePlan('monthly');
                       }}
                       className="px-3.5 py-2 rounded-xl bg-[#EEF4FF] border border-[#C5D6F5] text-[#2457D6] text-xs font-bold cursor-pointer"
@@ -3502,7 +3575,7 @@ export const AdminDashboardView: React.FC = () => {
                     </div>
 
                     <div className="p-4 rounded-2xl border border-[#DCE6FA] space-y-2">
-                      <h4 className="font-bold text-[#101C36]">Recent Company Logs ({inspectDetail.recentAuditLogs.length})</h4>
+                      <h4 className="font-bold text-[#101C36]">Recent Company Logs</h4>
                       {inspectDetail.recentAuditLogs.length === 0 ? (
                         <p className="text-slate-400">No recent audit logs.</p>
                       ) : (
@@ -3559,22 +3632,37 @@ export const AdminDashboardView: React.FC = () => {
               </div>
 
               {subOverrideStatus === 'active' && (
-                <div>
-                  <label className="block text-xs font-semibold text-[#101C36] mb-1">
-                    Plan Type (2 Plans Only)
-                  </label>
-                  <select
-                    value={subOverridePlan}
-                    onChange={(e) => {
-                      const next = e.target.value as BillingCycle;
-                      setSubOverridePlan(next);
-                      setSubOverrideDays(next === 'annual' ? '365' : '30');
-                    }}
-                    className={INPUT_CLASS}
-                  >
-                    <option value="monthly">Monthly (30 days)</option>
-                    <option value="annual">Annual (365 days)</option>
-                  </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#101C36] mb-1">
+                      Subscription Tier
+                    </label>
+                    <select
+                      value={subOverrideTier}
+                      onChange={(e) => setSubOverrideTier(e.target.value as SubscriptionTier)}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="pro">STOQWISE PRO (2 br · 3 wk)</option>
+                      <option value="business">STOQWISE BUSINESS (4 br · 6 wk)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#101C36] mb-1">
+                      Billing Cycle
+                    </label>
+                    <select
+                      value={subOverridePlan}
+                      onChange={(e) => {
+                        const next = e.target.value as BillingCycle;
+                        setSubOverridePlan(next);
+                        setSubOverrideDays(next === 'annual' ? '365' : '30');
+                      }}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="monthly">Monthly (30 days)</option>
+                      <option value="annual">Annual (365 days)</option>
+                    </select>
+                  </div>
                 </div>
               )}
 
@@ -3679,7 +3767,7 @@ export const AdminDashboardView: React.FC = () => {
                 <select
                   required
                   value={manualPayCompanyId}
-                  onChange={(e) => handleManualPayCycleOrCompanyChange(e.target.value, manualPayCycle)}
+                  onChange={(e) => handleManualPaySelectionChange(e.target.value, manualPayTier, manualPayCycle)}
                   className={INPUT_CLASS}
                 >
                   {companies.map((c) => (
@@ -3690,18 +3778,41 @@ export const AdminDashboardView: React.FC = () => {
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#101C36] mb-1">Plan Type (2 Plans Only) *</label>
-                <select
-                  value={manualPayCycle}
-                  onChange={(e) =>
-                    handleManualPayCycleOrCompanyChange(manualPayCompanyId, e.target.value as BillingCycle)
-                  }
-                  className={INPUT_CLASS}
-                >
-                  <option value="monthly">STOQWISE Pro Monthly (30 days)</option>
-                  <option value="annual">STOQWISE Pro Annual (365 days)</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#101C36] mb-1">Plan Tier *</label>
+                  <select
+                    value={manualPayTier}
+                    onChange={(e) =>
+                      handleManualPaySelectionChange(
+                        manualPayCompanyId,
+                        e.target.value as SubscriptionTier,
+                        manualPayCycle
+                      )
+                    }
+                    className={INPUT_CLASS}
+                  >
+                    <option value="pro">STOQWISE PRO</option>
+                    <option value="business">STOQWISE BUSINESS</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#101C36] mb-1">Billing Cycle *</label>
+                  <select
+                    value={manualPayCycle}
+                    onChange={(e) =>
+                      handleManualPaySelectionChange(
+                        manualPayCompanyId,
+                        manualPayTier,
+                        e.target.value as BillingCycle
+                      )
+                    }
+                    className={INPUT_CLASS}
+                  >
+                    <option value="monthly">Monthly (30 days)</option>
+                    <option value="annual">Annual (365 days)</option>
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

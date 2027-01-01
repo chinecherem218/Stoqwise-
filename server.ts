@@ -28,7 +28,7 @@ import {
 import { gatewayEngine } from './server/gatewayEngine.ts';
 import { registerGatewayRoutes } from './server/gatewayRoutes.ts';
 import { registerAiAssistantRoutes } from './server/aiAssistant/routes.ts';
-import { User, UserRole, UserPermissions, Branch, Company, CompanySubscriptionInfo, SmsEventType, SmsSenderApprovalStatus, CURRENT_POLICY_VERSIONS } from './src/types.ts';
+import { User, UserRole, UserPermissions, Branch, Company, CompanySubscriptionInfo, SubscriptionTier, STOQWISE_PLAN_CONFIG, normalizeSubscriptionTier, SmsEventType, SmsSenderApprovalStatus, CURRENT_POLICY_VERSIONS } from './src/types.ts';
 import {
   isHeadquartersBranch,
   isPlaceholderAddress,
@@ -338,10 +338,18 @@ function requireActiveSubscription(req: Request, res: Response, next: NextFuncti
     });
   }
   if (!sub.hasFullAccess) {
-    const monthlyPrice = Number(sub.renewalMonthlyPriceNgn ?? sub.proPriceNgn ?? 5000).toLocaleString();
-    const annualPrice = Number(sub.renewalAnnualPriceNgn ?? sub.annualPriceNgn ?? 50000).toLocaleString();
+    const isWaybillScan = (req.originalUrl || req.path || '').includes('/api/waybill-scan');
+    if (isWaybillScan) {
+      return res.status(402).json({
+        error: 'Please subscribe or renew your STOQWISE plan to continue using AI waybill scanning.',
+        subscriptionExpired: true,
+        subscription: sub,
+      });
+    }
+    const proMonthly = Number(sub.proPriceNgn ?? 10000).toLocaleString();
+    const bizMonthly = Number(sub.businessPriceNgn ?? 15000).toLocaleString();
     return res.status(402).json({
-      error: `Your ${sub.trialDays}-day free trial or STOQWISE Pro subscription has expired. Existing records remain preserved for viewing and parcel collection. Subscribe to STOQWISE Pro (₦${monthlyPrice}/month or ₦${annualPrice}/year) to unlock full service.`,
+      error: `Your ${sub.trialDays}-day free trial or STOQWISE subscription has expired. Existing records remain preserved for viewing and parcel collection. Subscribe to STOQWISE PRO (₦${proMonthly}/month) or STOQWISE BUSINESS (₦${bizMonthly}/month) to unlock full service.`,
       subscriptionExpired: true,
       subscription: sub,
     });
@@ -552,21 +560,88 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     }
 
     await stoqwiseDb.updateUser(user.id, { lastLoginAt: new Date().toISOString() });
-    const [policyStatus, subscription] = await Promise.all([
+    const [policyStatus, subscription, resolvedPreferredBranchId] = await Promise.all([
       stoqwiseDb.checkUserPolicyAcceptance(user.id),
       stoqwiseDb.getCompanySubscriptionInfo(company.id),
+      stoqwiseDb.resolveValidPreferredBranch(user),
     ]);
 
     const { passwordHash, salt, ...safeUser } = user;
     return res.json({
       success: true,
-      user: safeUser,
+      user: { ...safeUser, preferredBranchId: resolvedPreferredBranchId },
       company,
       subscription,
       policyStatus,
     });
   } catch (err) {
     return handleRouteError(res, err, 'Server error during login.');
+  }
+});
+
+// Get current authenticated user with validated preferredBranchId, company, and subscription
+app.get('/api/auth/me', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    const company = (req as any).company as Company;
+    const subscription = (req as any).subscription as CompanySubscriptionInfo;
+    const resolvedPreferredBranchId = await stoqwiseDb.resolveValidPreferredBranch(user);
+    return res.json({
+      success: true,
+      user: { ...user, preferredBranchId: resolvedPreferredBranchId },
+      company,
+      subscription,
+    });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to load authenticated profile.');
+  }
+});
+
+// Persist the user's preferred active branch against their backend account
+app.put('/api/auth/preferred-branch', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user as User;
+    const rawBranchId = typeof req.body?.branchId === 'string' ? req.body.branchId.trim() : '';
+
+    if (!rawBranchId) {
+      return res.status(400).json({ error: 'A valid branchId is required.' });
+    }
+
+    const companyBranches = await stoqwiseDb.getBranches(user.companyId);
+    const targetBranch = companyBranches.find((b) => b.id === rawBranchId);
+    if (!targetBranch) {
+      return res.status(404).json({ error: 'Selected branch was not found in your company.' });
+    }
+    if (targetBranch.status === 'inactive') {
+      return res.status(400).json({ error: 'Cannot set an inactive branch as your active branch.' });
+    }
+
+    const hasAccess =
+      user.role === 'admin' ||
+      Boolean(user.permissions?.canAccessAllBranches) ||
+      !user.branchId ||
+      user.branchId === targetBranch.id;
+
+    if (!hasAccess) {
+      return res.status(403).json({ error: 'You do not have permission to access this branch.' });
+    }
+
+    const updated = await stoqwiseDb.updateUser(
+      user.id,
+      { preferredBranchId: targetBranch.id },
+      user.companyId
+    );
+    if (!updated) {
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+
+    return res.json({
+      success: true,
+      preferredBranchId: updated.preferredBranchId ?? targetBranch.id,
+      user: updated,
+    });
+  } catch (err) {
+    return handleRouteError(res, err, 'Failed to save preferred branch.');
   }
 });
 
@@ -957,6 +1032,26 @@ app.post('/api/branches', requireAuth, requireActiveSubscription, async (req: Re
       return res.status(400).json({ error: 'A valid Branch Contact Phone number is required.' });
     }
 
+    // Backend plan limit enforcement (PRO: 2 branches, BUSINESS: 4 branches)
+    const sub = (req as any).subscription as CompanySubscriptionInfo | undefined;
+    const tier: SubscriptionTier = normalizeSubscriptionTier(sub?.subscriptionTier);
+    const maxBranches = sub?.maxBranches ?? STOQWISE_PLAN_CONFIG[tier].maxBranches;
+    const activeBranchCount = await stoqwiseDb.countActiveBranches(user.companyId);
+    if (activeBranchCount >= maxBranches) {
+      const upgradeHint =
+        tier === 'pro'
+          ? ` Upgrade to STOQWISE BUSINESS (₦${Number(sub?.businessPriceNgn ?? 15000).toLocaleString()}/month) to unlock up to ${STOQWISE_PLAN_CONFIG.business.maxBranches} branches.`
+          : '';
+      return res.status(403).json({
+        error: `Branch limit reached: your ${STOQWISE_PLAN_CONFIG[tier].label} plan allows a maximum of ${maxBranches} active branches.${upgradeHint}`,
+        limitReached: true,
+        resource: 'branches',
+        currentCount: activeBranchCount,
+        maxAllowed: maxBranches,
+        subscriptionTier: tier,
+      });
+    }
+
     const branch = await stoqwiseDb.createBranch({
       id: `br_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       companyId: user.companyId,
@@ -1003,6 +1098,31 @@ app.put('/api/branches/:id', requireAuth, requireActiveSubscription, async (req:
     if (phone !== undefined) updates.phone = phone.trim();
     if (isHeadquarters !== undefined) updates.isHeadquarters = !!isHeadquarters;
     if (status !== undefined) updates.status = status;
+
+    if (status === 'active') {
+      const companyBranches = await stoqwiseDb.getBranches(user.companyId);
+      const target = companyBranches.find((b) => b.id === req.params.id);
+      if (target && target.status !== 'active') {
+        const sub = (req as any).subscription as CompanySubscriptionInfo | undefined;
+        const tier: SubscriptionTier = normalizeSubscriptionTier(sub?.subscriptionTier);
+        const maxBranches = sub?.maxBranches ?? STOQWISE_PLAN_CONFIG[tier].maxBranches;
+        const activeBranchCount = companyBranches.filter((b) => b.status === 'active').length;
+        if (activeBranchCount >= maxBranches) {
+          const upgradeHint =
+            tier === 'pro'
+              ? ` Upgrade to STOQWISE BUSINESS (₦${Number(sub?.businessPriceNgn ?? 15000).toLocaleString()}/month) to unlock up to ${STOQWISE_PLAN_CONFIG.business.maxBranches} branches.`
+              : '';
+          return res.status(403).json({
+            error: `Branch limit reached: your ${STOQWISE_PLAN_CONFIG[tier].label} plan allows a maximum of ${maxBranches} active branches.${upgradeHint}`,
+            limitReached: true,
+            resource: 'branches',
+            currentCount: activeBranchCount,
+            maxAllowed: maxBranches,
+            subscriptionTier: tier,
+          });
+        }
+      }
+    }
 
     const updated = await stoqwiseDb.updateBranch(req.params.id, updates, user.companyId);
     if (!updated) {
@@ -1075,6 +1195,26 @@ app.post('/api/employees', requireAuth, requireActiveSubscription, async (req: R
       return res.status(409).json({ error: 'An employee with this email already exists.' });
     }
 
+    // Backend plan limit enforcement (PRO: 3 workers, BUSINESS: 6 workers)
+    const sub = (req as any).subscription as CompanySubscriptionInfo | undefined;
+    const tier: SubscriptionTier = normalizeSubscriptionTier(sub?.subscriptionTier);
+    const maxWorkers = sub?.maxWorkers ?? STOQWISE_PLAN_CONFIG[tier].maxWorkers;
+    const activeWorkerCount = await stoqwiseDb.countActiveWorkers(admin.companyId);
+    if (activeWorkerCount >= maxWorkers) {
+      const upgradeHint =
+        tier === 'pro'
+          ? ` Upgrade to STOQWISE BUSINESS (₦${Number(sub?.businessPriceNgn ?? 15000).toLocaleString()}/month) to unlock up to ${STOQWISE_PLAN_CONFIG.business.maxWorkers} workers.`
+          : '';
+      return res.status(403).json({
+        error: `Worker limit reached: your ${STOQWISE_PLAN_CONFIG[tier].label} plan allows a maximum of ${maxWorkers} active workers.${upgradeHint}`,
+        limitReached: true,
+        resource: 'workers',
+        currentCount: activeWorkerCount,
+        maxAllowed: maxWorkers,
+        subscriptionTier: tier,
+      });
+    }
+
     if (!firebaseIdToken) {
       return res.status(400).json({ error: 'Please verify the employee email address via Firebase Authentication before creating the account.' });
     }
@@ -1138,6 +1278,31 @@ app.put('/api/employees/:id', requireAuth, requireActiveSubscription, async (req
       updates.passwordHash = hash;
       updates.salt = salt;
       delete updates.newPassword;
+    }
+
+    if (updates.status === 'active') {
+      const companyUsers = await stoqwiseDb.getUsers(admin.companyId);
+      const target = companyUsers.find((u) => u.id === req.params.id);
+      if (target && target.status !== 'active') {
+        const sub = (req as any).subscription as CompanySubscriptionInfo | undefined;
+        const tier: SubscriptionTier = normalizeSubscriptionTier(sub?.subscriptionTier);
+        const maxWorkers = sub?.maxWorkers ?? STOQWISE_PLAN_CONFIG[tier].maxWorkers;
+        const activeWorkerCount = companyUsers.filter((u) => u.status === 'active').length;
+        if (activeWorkerCount >= maxWorkers) {
+          const upgradeHint =
+            tier === 'pro'
+              ? ` Upgrade to STOQWISE BUSINESS (₦${Number(sub?.businessPriceNgn ?? 15000).toLocaleString()}/month) to unlock up to ${STOQWISE_PLAN_CONFIG.business.maxWorkers} workers.`
+              : '';
+          return res.status(403).json({
+            error: `Worker limit reached: your ${STOQWISE_PLAN_CONFIG[tier].label} plan allows a maximum of ${maxWorkers} active workers.${upgradeHint}`,
+            limitReached: true,
+            resource: 'workers',
+            currentCount: activeWorkerCount,
+            maxAllowed: maxWorkers,
+            subscriptionTier: tier,
+          });
+        }
+      }
     }
 
     const updated = await stoqwiseDb.updateUser(req.params.id, updates, admin.companyId);
@@ -2374,7 +2539,7 @@ app.get('/api/subscription/payments', requireAuth, async (req: Request, res: Res
 app.post('/api/subscription/payments', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = (req as any).user as User;
-    const { transferReference, evidenceImage, notes, billingCycle } = req.body;
+    const { transferReference, evidenceImage, notes, billingCycle, planTier } = req.body;
     if (!evidenceImage || typeof evidenceImage !== 'string' || !evidenceImage.trim()) {
       return res.status(400).json({ error: 'Payment evidence screenshot or receipt is required.' });
     }
@@ -2384,10 +2549,12 @@ app.post('/api/subscription/payments', requireAuth, async (req: Request, res: Re
     }
 
     const cycle: 'monthly' | 'annual' = billingCycle === 'annual' ? 'annual' : 'monthly';
+    const tier: SubscriptionTier = normalizeSubscriptionTier(planTier);
     const payment = await stoqwiseDb.submitSubscriptionPayment({
       companyId: user.companyId,
       userId: user.id,
       userName: user.fullName,
+      planTier: tier,
       billingCycle: cycle,
       transferReference,
       evidenceImage: cleanImg,
@@ -2827,10 +2994,12 @@ app.get('/api/admin/pricing', requirePlatformAdmin, async (_req: Request, res: R
 
 app.put('/api/admin/settings/pricing', requirePlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const { monthlyPriceNgn, annualPriceNgn, applyMode, confirmed, notes } = req.body;
+    const { monthlyPriceNgn, annualPriceNgn, businessPriceNgn, businessAnnualPriceNgn, applyMode, confirmed, notes } = req.body;
     const result = await stoqwiseDb.adminUpdatePricing({
       monthlyPriceNgn: Number(monthlyPriceNgn),
       annualPriceNgn: Number(annualPriceNgn),
+      businessPriceNgn: businessPriceNgn !== undefined ? Number(businessPriceNgn) : undefined,
+      businessAnnualPriceNgn: businessAnnualPriceNgn !== undefined ? Number(businessAnnualPriceNgn) : undefined,
       applyMode: applyMode === 'next_renewal' ? 'next_renewal' : 'new_only',
       confirmed: !!confirmed,
       notes: notes ? String(notes) : undefined,
@@ -2883,11 +3052,13 @@ app.post('/api/admin/companies/:id/trial', requirePlatformAdmin, async (req: Req
 
 app.put('/api/admin/companies/:id/subscription', requirePlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const { subscriptionStatus, subscriptionPlanType, subscriptionEndsAt, extendDays } = req.body;
+    const { subscriptionStatus, subscriptionPlanType, subscriptionTier, subscriptionEndsAt, extendDays } = req.body;
     const company = await stoqwiseDb.adminUpdateCompanySubscription({
       companyId: req.params.id,
       subscriptionStatus,
       subscriptionPlanType,
+      subscriptionTier:
+        subscriptionTier === 'business' || subscriptionTier === 'pro' ? subscriptionTier : undefined,
       subscriptionEndsAt: subscriptionEndsAt ? String(subscriptionEndsAt) : undefined,
       extendDays: extendDays !== undefined ? Number(extendDays) : undefined,
       performedBy: 'Platform Owner',
@@ -2910,9 +3081,10 @@ app.put('/api/admin/companies/:id/ai-scanner', requirePlatformAdmin, async (req:
 
 app.post('/api/admin/companies/:id/payments/manual', requirePlatformAdmin, async (req: Request, res: Response) => {
   try {
-    const { billingCycle, amountNgn, paymentReference, notes, paymentDate } = req.body;
+    const { billingCycle, planTier, amountNgn, paymentReference, notes, paymentDate } = req.body;
     const result = await stoqwiseDb.adminRecordManualPayment({
       companyId: req.params.id,
+      planTier: normalizeSubscriptionTier(planTier),
       billingCycle: billingCycle === 'annual' ? 'annual' : 'monthly',
       amountNgn: amountNgn !== undefined && amountNgn !== '' ? Number(amountNgn) : undefined,
       paymentReference: paymentReference ? String(paymentReference) : undefined,

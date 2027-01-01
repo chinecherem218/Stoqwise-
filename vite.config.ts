@@ -181,8 +181,8 @@ export default defineConfig(() => {
       __APP_VERSION__: JSON.stringify(APP_BUILD_VERSION),
     },
     build: {
-      target: 'chrome80',
-      cssTarget: 'chrome80',
+      target: ['es2018', 'chrome64', 'safari12', 'firefox67', 'edge79'],
+      cssTarget: ['chrome64', 'safari12', 'firefox67', 'edge79'],
     },
     plugins: [
       react(),

@@ -7,7 +7,7 @@ interface LegalDocProps {
   onBack?: () => void;
 }
 
-const EFFECTIVE_DATE = 'December 24, 2026';
+const EFFECTIVE_DATE = 'December 26, 2026';
 
 export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
   useEffect(() => {
@@ -26,7 +26,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
     if (descEl) {
       descEl.setAttribute(
         'content',
-        'STOQWISE Terms of Service covering transport company accounts, parcel management, optional AI/OCR waybill scanning, Android SMS gateway integration, subscriptions, and referrals.'
+        'STOQWISE Terms of Service covering transport company accounts, parcel management, STOQWISE AI waybill scanner, read-only STOQWISE AI Assistant, directly hosted STOQWISE SMS Gateway, subscriptions, and referrals.'
       );
     }
 
@@ -130,7 +130,8 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
                 <li>Driver and vehicle fleet management, storekeeper tools, PDF waybill receipt generation, and Excel/spreadsheet exports.</li>
                 <li>World Search (exact complete waybill code lookup across STOQWISE&apos;s participating network, not restricted to a single branch).</li>
                 <li>Optional camera or gallery AI waybill scanning to pre-fill registration forms when online.</li>
-                <li>Optional automated SMS notification integration via a company-operated Android SMS gateway, plus manual WhatsApp message link generation (which opens the user&apos;s WhatsApp client rather than sending automatically).</li>
+                <li>An integrated, general-purpose and STOQWISE-connected <strong>AI Assistant</strong> featuring Fast and Deep reasoning modes, voice input/output, image and document analysis, optional web search, and strictly read-only lookup of authorized company records.</li>
+                <li>Optional automated SMS notification integration via the official <strong>STOQWISE SMS Gateway</strong> hosted and served directly by STOQWISE with SHA-256 verification and no external code-repository redirects, plus manual WhatsApp message link generation (which opens the user&apos;s WhatsApp client rather than sending automatically).</li>
                 <li>Offline-capable Progressive Web App (PWA) caching and offline parcel registration queuing. Offline registrations receive a temporary local reference (e.g., <span className="font-mono text-xs">TEMP-xxxx</span>) that automatically converts into a permanent unique 6-character waybill code based on the parcel count once connectivity returns.</li>
               </ul>
               <p className="font-medium text-[#101C36] bg-[#EEF4FF] border border-[#C5D6F5] rounded-xl p-3.5">
@@ -151,29 +152,42 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             </section>
 
             <section className="space-y-2.5">
-              <h2 className="text-lg font-bold text-[#101C36]">4. Optional AI Waybill Scanner</h2>
+              <h2 className="text-lg font-bold text-[#101C36]">4. Optional AI Waybill Scanner &amp; STOQWISE AI Assistant</h2>
               <p>
-                Where enabled for a company by STOQWISE administration, storekeepers may tap <strong>Scan Waybill</strong> to capture or select a photograph of a paper waybill using their device camera or gallery. When online, STOQWISE processes the image directly using Google Gemini vision AI to extract readable text into form fields quickly.
+                Where enabled for a company by STOQWISE administration, storekeepers may tap <strong>Scan Waybill</strong> to capture or select a photograph of a paper waybill using their device camera or gallery. When online, STOQWISE processes the image directly using <strong>STOQWISE AI</strong> to extract readable text into form fields quickly.
+              </p>
+              <p>
+                STOQWISE also provides an integrated <strong>STOQWISE AI Assistant</strong> (defaulting to a fast low-latency mode with an optional Deep reasoning toggle) for general-purpose help (writing, math, research, translation, summaries, business planning, coding, voice input/output, image/document analysis, and optional web search) as well as natural-language queries over your authorized STOQWISE records.
               </p>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>
-                  <strong>Mandatory Human Review:</strong> AI extraction can misread handwriting, smudged ink, phone digits, or unfamiliar layouts. Storekeepers must always inspect and verify every extracted field before registering a parcel or triggering customer SMS alerts.
+                  <strong>Mandatory Human Review:</strong> AI extraction and assistant responses (including calculations, summaries, translations, and web search results) can contain errors, misread handwriting, or cite outdated external pages. Storekeepers must always inspect and verify every scanned field and verify important business figures against live STOQWISE records before acting on them.
                 </li>
                 <li>
-                  <strong>No Liability for Unverified Scans:</strong> STOQWISE is not liable for misdirected parcels, wrong phone numbers, failed SMS deliveries, or billing errors resulting from unverified scanned values.
+                  <strong>Strictly Read-Only Business Access:</strong> The AI Assistant operates strictly as an advisory, read-only helper for STOQWISE data. It honors your company ownership, assigned branch restrictions, and role permissions (including hiding financial totals unless reporting permission is granted), and it <strong>cannot</strong> independently register waybills, create parcels, record collections, edit records, modify payment statuses, or delete business data.
                 </li>
                 <li>
-                  <strong>Availability:</strong> Automated scanning requires an active internet connection and depends on image clarity and AI service availability; manual registration remains available offline and online at all times.
+                  <strong>No Professional Advice or Liability for Unverified Outputs:</strong> AI Assistant responses do not constitute legal, tax, financial, or professional advice. STOQWISE is not liable for misdirected parcels, wrong phone numbers, failed SMS deliveries, billing errors, or business decisions resulting from unverified scanned or AI-generated outputs.
+                </li>
+                <li>
+                  <strong>Fair Use &amp; Availability:</strong> AI features require an active internet connection and depend on upstream AI service availability. Usage is subject to reasonable per-minute anti-abuse rate limits rather than fixed daily word caps, and manual registration remains available offline and online at all times.
                 </li>
               </ul>
             </section>
 
             <section className="space-y-2.5">
-              <h2 className="text-lg font-bold text-[#101C36]">5. Automated SMS Notifications &amp; Customer Communications</h2>
+              <h2 className="text-lg font-bold text-[#101C36]">5. Automated SMS Notifications &amp; STOQWISE SMS Gateway</h2>
               <p>
-                Transport companies may optionally connect their own Android phone and SIM card using a supported SMS gateway service (such as <span className="font-mono text-xs">api.sms-gate.app</span> or the STOQWISE Gateway portal) to send automated parcel notifications (e.g., registration, arrival, or collection updates).
+                Transport companies may optionally connect their own Android phone (Android 6.0+ / API 23) and SIM card using the <strong>STOQWISE SMS Gateway</strong> app and its compatible relay API (<span className="font-mono text-xs">api.sms-gate.app</span>) to send automated parcel notifications (e.g., registration, arrival, or collection updates).
               </p>
               <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong>Direct Hosting &amp; Software License:</strong> STOQWISE directly hosts and serves the verified signed STOQWISE SMS Gateway APK from STOQWISE infrastructure with SHA-256 checksum verification—users are never redirected to external code repositories to download it. Where open-source software components are included, the applicable{' '}
+                  <a href="/api/sms-gateway/license" target="_blank" rel="noopener noreferrer" className="text-[#2457D6] font-semibold hover:underline">
+                    open-source license notice
+                  </a>{' '}
+                  remains accessible inside STOQWISE.
+                </li>
                 <li>
                   <strong>Carrier Costs &amp; Delivery:</strong> SMS messages are transmitted through your own Android device, SIM card, and mobile network operator. You are solely responsible for airtime, SMS bundles, SIM registration, device battery/connectivity, and telecom delivery outcomes.
                 </li>
@@ -187,9 +201,9 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             </section>
 
             <section className="space-y-2.5">
-              <h2 className="text-lg font-bold text-[#101C36]">6. Android Application &amp; PWA Distribution</h2>
+              <h2 className="text-lg font-bold text-[#101C36]">6. Android Application, SMS Gateway &amp; PWA Distribution</h2>
               <p>
-                Users may install STOQWISE as a Progressive Web App from their browser or download the official STOQWISE Android application via the <strong>Install STOQWISE</strong> button provided through official STOQWISE channels. Only install STOQWISE from official STOQWISE channels. You are responsible for keeping your device operating system secure and enabling installation only when installing verified official releases.
+                Users may install STOQWISE as a Progressive Web App from their browser, download the official STOQWISE Android application via the <strong>Install STOQWISE</strong> button, and download the verified <strong>STOQWISE SMS Gateway</strong> APK directly inside STOQWISE under Automated Messages. Only install apps from official STOQWISE channels and verify displayed version and SHA-256 integrity details when installing APK releases. You are responsible for keeping your device operating system secure.
               </p>
             </section>
 
@@ -200,7 +214,7 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
                   <strong>Free Trial:</strong> Eligible new company accounts receive a free trial (14 days by default unless otherwise configured by STOQWISE administration).
                 </li>
                 <li>
-                  <strong>STOQWISE Pro Plans:</strong> Continued full access requires an active STOQWISE Pro subscription. Default standard plans are <strong>Monthly (₦5,000 for 30 days)</strong> and <strong>Annual (₦50,000 for 365 days)</strong>, subject to change with prior notice shown in the billing section before renewal.
+                  <strong>STOQWISE Subscription Plans:</strong> Continued full access requires an active paid subscription. Standard plans are <strong>STOQWISE PRO (₦10,000/month — up to 2 branches and 3 workers)</strong> and <strong>STOQWISE BUSINESS (₦15,000/month — includes all PRO features, up to 4 branches and 6 workers)</strong>, with optional annual billing. Pricing is subject to change with prior notice shown in the billing section before renewal.
                 </li>
                 <li>
                   <strong>Manual Payment &amp; Verification:</strong> Subscriptions are currently paid via manual bank transfer with upload of a payment receipt inside the app, followed by manual verification and activation by STOQWISE administration. Submitting altered or fraudulent payment receipts will result in immediate account suspension.
@@ -240,14 +254,14 @@ export const TermsOfServiceView: React.FC<LegalDocProps> = ({ onBack }) => {
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">10. Offline Mode, Backups &amp; Service Availability</h2>
               <p>
-                We strive to keep STOQWISE reliable, but uninterrupted operation cannot be guaranteed due to internet outages, maintenance, or third-party infrastructure issues (including hosting, Firebase, Google Gemini, and mobile telecom carriers). Offline queued registrations are stored in your device&apos;s browser storage with a temporary local reference (such as <span className="font-mono text-xs">TEMP-xxxx</span>) until synced; when internet connectivity returns, STOQWISE automatically syncs the record and assigns a permanent unique 6-character waybill code based on the parcel count. Staff should provide customers with the final synced permanent waybill code rather than the temporary offline reference. Clearing browser data before syncing may erase unsynced drafts. Companies should export periodic backups of critical records using the built-in Excel export feature.
+                We strive to keep STOQWISE reliable, but uninterrupted operation cannot be guaranteed due to internet outages, maintenance, or third-party infrastructure issues (including hosting, Firebase, STOQWISE AI cloud infrastructure, the STOQWISE SMS Gateway / <span className="font-mono text-xs">api.sms-gate.app</span> SMS relay, and mobile telecom carriers). Offline queued registrations are stored in your device&apos;s browser storage with a temporary local reference (such as <span className="font-mono text-xs">TEMP-xxxx</span>) until synced; when internet connectivity returns, STOQWISE automatically syncs the record and assigns a permanent unique 6-character waybill code based on the parcel count. Staff should provide customers with the final synced permanent waybill code rather than the temporary offline reference. Clearing browser data before syncing may erase unsynced drafts. Companies should export periodic backups of critical records using the built-in Excel export feature.
               </p>
             </section>
 
             <section className="space-y-2.5">
               <h2 className="text-lg font-bold text-[#101C36]">11. Limitation of Liability &amp; Indemnity</h2>
               <p>
-                To the fullest extent permitted by Nigerian law, STOQWISE is provided &ldquo;as is&rdquo; and &ldquo;as available.&rdquo; STOQWISE is not liable for indirect, incidental, or consequential damages, lost profits, lost or damaged physical parcels, telecom SMS delays, or unverified OCR/AI extraction outputs. Our total aggregate liability for any claim arising from your use of the platform will not exceed the total subscription fees paid by your company to STOQWISE during the twelve (12) months preceding the claim. You agree to indemnify STOQWISE against third-party claims arising from your unlawful use of the platform, your shipments, or your breach of the NDPA 2023.
+                To the fullest extent permitted by Nigerian law, STOQWISE is provided &ldquo;as is&rdquo; and &ldquo;as available.&rdquo; STOQWISE is not liable for indirect, incidental, or consequential damages, lost profits, lost or damaged physical parcels, telecom SMS delays, third-party open-source SMS gateway app interruptions, or unverified OCR/AI extraction and AI Assistant outputs. Our total aggregate liability for any claim arising from your use of the platform will not exceed the total subscription fees paid by your company to STOQWISE during the twelve (12) months preceding the claim. You agree to indemnify STOQWISE against third-party claims arising from your unlawful use of the platform, your shipments, or your breach of the NDPA 2023.
               </p>
             </section>
 
